@@ -1,0 +1,5 @@
+name = 'test'
+device = 'cuda:0'
+
+[train]
+epochs = 100
