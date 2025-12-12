@@ -5,8 +5,6 @@ from typing import Sequence
 
 import torch
 
-from src.core.config import config
-
 
 def _canonical_size(
     size: int | Sequence[int] | torch.Size | None,
@@ -92,7 +90,6 @@ def rvs(
     the parameterization can be ``\"S1\"`` (default, SciPy's standard) or
     ``\"S0\"`` (Zolotarev M).
     """
-    device = device or config.device
     dtype = dtype or torch.float32
     size_tuple = _canonical_size(size)
 
