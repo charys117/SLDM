@@ -40,3 +40,21 @@ def test_pvn_matches_levy_stable_quantiles(alpha: float, beta: float) -> None:
     ks_res = stats.ks_2samp(pvn_samples.cpu().numpy(), base_samples.cpu().numpy())
 
     assert ks_res.statistic < 0.002
+
+
+def test_pvn_no_nan():
+    alpha, beta = 1.5, 1.0
+    n = 500_000
+    seed_n = 10_000
+    for seed in range(seed_n):
+        gen = torch.Generator(device=DEVICE).manual_seed(seed)
+        samples = pvn.rvs(
+            alpha,
+            beta,   
+            size=(n,),
+            device=DEVICE,
+            dtype=DTYPE,
+            generator=gen,
+    )
+
+        assert torch.isfinite(samples).all().item()

@@ -9,6 +9,7 @@ def rvs(
     alpha: float,
     beta: float,
     size: Sequence[int] | torch.Size,
+    generator: torch.Generator | None = None,
     device: str | torch.device | None = None,
     dtype: torch.dtype | None = None,
     clamp_p: float | None = None,
@@ -104,6 +105,7 @@ def rvs(
         size=(batch_size,),
         loc=0.0,
         scale=P_scale_t,
+        generator=generator,
         device=device,
         dtype=dtype,
     )
@@ -121,6 +123,7 @@ def rvs(
         size=(batch_size,),
         loc=0.0,
         scale=1.0,
+        generator=generator,
         device=device,
         dtype=dtype,
     )
