@@ -36,9 +36,9 @@ def test_levy_stable_rvs_matches_scipy_quantiles(alpha, beta):
     scipy_samples = stats.levy_stable.rvs(
         alpha, beta, loc=loc, scale=scale, size=n, random_state=rng
     )
-    probs = torch.Tensor([0.1, 0.5, 0.9], device=DEVICE, dtype=DTYPE)
+    probs = torch.tensor([0.1, 0.5, 0.9], device=DEVICE, dtype=DTYPE)
     torch_q = torch.quantile(torch_samples, probs).cpu().numpy()
-    scipy_q = np.quantile(scipy_samples, probs.numpy())
+    scipy_q = np.quantile(scipy_samples, probs.cpu().numpy())
 
     # Allow discrepancy due to independent RNG streams and heavy tails
     tol = 0.1 * scale
@@ -118,5 +118,27 @@ def test_positve_stable_rvs(alpha):
             scale=scale,
         )
     )
-    
+
     assert torch_samples.min() >= 0.0
+
+
+def test_levy_stable_no_nan():
+    alpha, beta = 1.5, 1.0
+    loc, scale = 0.0, 1.0
+    n = 500_000
+    seed_n = 10_000
+    for seed in range(seed_n):
+        gen = torch.Generator(device=DEVICE).manual_seed(seed)
+        samples = levy_stable.rvs(
+            alpha,
+            beta,
+            size=n,
+            loc=loc,
+            scale=scale,
+            parameterization="S1",
+            device=DEVICE,
+            dtype=DTYPE,
+            generator=gen,
+    )
+
+        assert torch.isfinite(samples).all().item()
