@@ -14,3 +14,7 @@ wheels/
 
 # VSCode
 .vscode/
+
+
+# uv.lock due to different CUDA versions
+uv.lock
