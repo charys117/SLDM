@@ -10,7 +10,7 @@ import torch
 from scipy import stats
 from tap import Tap
 
-from src.tools import levy_stable
+from tools import levy_stable
 
 
 def _torch_generator_for(

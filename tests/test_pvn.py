@@ -2,7 +2,7 @@ import pytest
 import torch
 from scipy import stats
 
-from src.tools import levy_stable, pvn
+from tools import levy_stable, pvn
 
 DEVICE = torch.device("cuda:0")
 DTYPE = torch.float32

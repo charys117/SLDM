@@ -1,6 +1,6 @@
 from pathlib import Path
 from tap import Tap
-from src.core import config, load_config
+from core import config, load_config
 
 
 class Args(Tap):
