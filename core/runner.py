@@ -12,6 +12,7 @@ from training.objectives import make_epsilon_loss_fn
 from training.engine import to_device
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.ema import EMA
+from training.loggers import build_logger
 from models import Model as DDPMModel
 
 
@@ -87,6 +88,8 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     ckpt_dir = _get(cfg, "checkpoint.dir", "checkpoints")
     ckpt_every = int(_get(cfg, "checkpoint.every_steps", 0))
     resume_path = _get(cfg, "run.resume")
+    resume_flag = bool(resume_path)
+    logger, log_every, jsonl_path = build_logger(cfg, resume=resume_flag)
 
     device = torch.device(device_str)
     _seed_all(seed)
@@ -172,6 +175,15 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 ema.update(model)
             global_step += 1
 
+            if log_every > 0 and (global_step % log_every == 0):
+                lr = optimizer.param_groups[0].get("lr", None)
+                metrics = {
+                    "loss": float(loss.item()),
+                    "lr": float(lr) if lr is not None else None,
+                    "epoch": int(epoch),
+                }
+                logger.log(metrics, step=global_step)
+
             if ckpt_every and (global_step % ckpt_every == 0):
                 save_checkpoint(
                     os.path.join(ckpt_dir, f"step_{global_step}.pt"),
@@ -199,4 +211,12 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         ema=ema,
     )
 
-    return {"final_step": global_step, "final_checkpoint": final_path}
+    logger.close()
+
+    logging_cfg = cfg.get("logging", {})
+    if not isinstance(logging_cfg, dict):
+        logging_cfg = {}
+    summary = {"final_step": global_step, "final_checkpoint": final_path}
+    summary["log_dir"] = logging_cfg.get("dir", ckpt_dir)
+    summary["metrics_jsonl"] = jsonl_path
+    return summary

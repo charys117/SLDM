@@ -88,3 +88,18 @@ epochs = 900
 grad_clip = 0.0          # set to 0.0 or omit if your runner treats None specially
 
 use_labels = false
+
+[logging]
+dir = "runs/mnist_pvn"
+every_steps = 50
+jsonl = true
+console = true
+
+[wandb]
+enabled = true
+project = "sldm"
+entity = ""
+name = "mnist_sldm"
+mode = "online"   # offline, online
+tags = ["mnist", "sldm"]
+group = ""

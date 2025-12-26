@@ -2,6 +2,7 @@ from .engine import train_one_epoch, eval_one_epoch
 from .checkpoint import save_checkpoint, load_checkpoint
 from .ema import EMA
 from .objectives import make_epsilon_loss_fn
+from .loggers import build_logger
 
 __all__ = [
     "train_one_epoch",
@@ -10,4 +11,5 @@ __all__ = [
     "load_checkpoint",
     "EMA",
     "make_epsilon_loss_fn",
+    "build_logger",
 ]
