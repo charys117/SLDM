@@ -1,6 +1,7 @@
 from .schedule import NoiseSchedule, gen_noise_schedule
 from .forward import one_rv_loss_elements, predict_eps, predict_xstart, q_sample
 from .loss import compute_loss_terms, epsilon_prediction_loss
+from .sampling import PVNSampler
 
 __all__ = [
     "NoiseSchedule",
@@ -11,4 +12,5 @@ __all__ = [
     "one_rv_loss_elements",
     "compute_loss_terms",
     "epsilon_prediction_loss",
+    "PVNSampler",
 ]
