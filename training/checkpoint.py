@@ -10,6 +10,7 @@ def save_checkpoint(
     epoch: int,
     step: int,
     extra: dict | None = None,
+    ema=None,
 ):
     """
     Save a torch checkpoint dict with keys:
@@ -18,6 +19,7 @@ def save_checkpoint(
       - "epoch": epoch
       - "step": step
       - "extra": extra (optional)
+      - "ema": ema.state_dict() (optional)
     Use torch.save. Ensure directory exists if needed.
     """
     checkpoint: dict[str, t.Any] = {
@@ -29,6 +31,8 @@ def save_checkpoint(
         checkpoint["optimizer"] = optimizer.state_dict()
     if extra is not None:
         checkpoint["extra"] = extra
+    if ema is not None:
+        checkpoint["ema"] = ema.state_dict()
 
     dirpath = os.path.dirname(path)
     if dirpath:
@@ -42,10 +46,12 @@ def load_checkpoint(
     model,
     optimizer=None,
     map_location: t.Union[str, torch.device] = "cpu",
+    ema=None,
 ) -> dict:
     """
     Load checkpoint, restore model state.
     If optimizer is provided and checkpoint has "optimizer", restore it too.
+    If ema is provided and checkpoint has "ema", restore it too.
     Return the loaded checkpoint dict (including epoch/step/extra).
     """
     checkpoint = torch.load(path, map_location=map_location)
@@ -53,6 +59,7 @@ def load_checkpoint(
 
     if optimizer is not None and checkpoint.get("optimizer") is not None:
         optimizer.load_state_dict(checkpoint["optimizer"])
+    if ema is not None and checkpoint.get("ema") is not None:
+        ema.load_state_dict(checkpoint["ema"])
 
     return checkpoint
-
