@@ -145,6 +145,11 @@ class _ConfigProxy:
     def _load_config(self, path: str | Path, overrides: list[str] | None = None) -> dict:
         data = load_toml(str(path))
         apply_overrides(data, overrides)
+        data.setdefault("_meta", {})
+        if not isinstance(data["_meta"], dict):
+            data["_meta"] = {}
+        data["_meta"]["config_path"] = str(path)
+        data["_meta"]["overrides"] = list(overrides) if overrides else []
         config_data = _select_config_fields(data)
         if _has_required_fields(config_data):
             self._config = Config(**config_data)

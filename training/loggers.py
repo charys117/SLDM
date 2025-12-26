@@ -152,12 +152,18 @@ def build_logger(cfg: dict, *, resume: bool) -> tuple[BaseLogger, int, str | Non
         project = wandb_cfg.get("project")
         if not project:
             raise ValueError("wandb.project is required when wandb.enabled is True")
+        name = wandb_cfg.get("name")
+        if not name:
+            name = _section(cfg, "run").get("id")
+        wandb_dir = wandb_cfg.get("dir")
+        if not wandb_dir:
+            wandb_dir = log_dir
         loggers.append(
             WandbLogger(
                 project=project,
                 entity=wandb_cfg.get("entity"),
-                name=wandb_cfg.get("name"),
-                dir=wandb_cfg.get("dir"),
+                name=name,
+                dir=wandb_dir,
                 mode=wandb_cfg.get("mode"),
                 config=cfg,
                 tags=wandb_cfg.get("tags"),

@@ -12,7 +12,7 @@ def test_train_from_config_saves_and_resumes(tmp_path):
     ckpt_dir.mkdir(parents=True, exist_ok=True)
 
     cfg = {
-        "run": {"device": "cpu", "seed": 0, "resume": None},
+        "run": {"device": "cpu", "seed": 0, "resume": None, "output_root": str(tmp_path / "runs")},
         "data": {"name": "synthetic", "channels": 1, "image_size": 8},
         "loader": {"batch_size": 4, "num_workers": 0, "pin_memory": False, "persistent_workers": False, "drop_last": True},
         "diffusion": {

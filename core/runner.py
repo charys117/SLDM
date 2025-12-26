@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
+import json
 import os
+import shutil
 
 import torch
 from torch.utils.data import DataLoader, TensorDataset
@@ -14,6 +16,12 @@ from training.checkpoint import save_checkpoint, load_checkpoint
 from training.ema import EMA
 from training.loggers import build_logger
 from models import Model as DDPMModel
+from core.naming import infer_run_dir_from_resume, resolve_run_dirs, resolve_run_id
+
+try:
+    import numpy as np
+except Exception:  # pragma: no cover - optional dependency
+    np = None
 
 
 def _get(cfg: Dict[str, Any], path: str, default: Any = None) -> Any:
@@ -23,6 +31,14 @@ def _get(cfg: Dict[str, Any], path: str, default: Any = None) -> Any:
             return default
         current = current[key]
     return current
+
+
+def _ensure_section(cfg: Dict[str, Any], key: str) -> Dict[str, Any]:
+    section = cfg.get(key)
+    if not isinstance(section, dict):
+        section = {}
+        cfg[key] = section
+    return section
 
 
 def _seed_all(seed: Optional[int]) -> None:
@@ -79,7 +95,75 @@ def _build_model(cfg: Dict[str, Any], device: torch.device) -> torch.nn.Module:
     return model.to(device)
 
 
+def _json_default(value: Any) -> Any:
+    if torch.is_tensor(value):
+        if value.numel() == 1:
+            return value.item()
+        return value.detach().cpu().tolist()
+    if np is not None and isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    run_cfg = cfg.get("run", {})
+    resume_path = run_cfg.get("resume") if isinstance(run_cfg, dict) else None
+    if isinstance(resume_path, str) and resume_path.strip() == "":
+        resume_path = None
+
+    if resume_path:
+        run_id, run_dir, ckpt_dir = infer_run_dir_from_resume(resume_path)
+        resume_flag = True
+    else:
+        meta_cfg = cfg.get("_meta", {})
+        config_path = meta_cfg.get("config_path") if isinstance(meta_cfg, dict) else None
+        run_id = resolve_run_id(cfg, config_path=config_path)
+        run_dir, ckpt_dir = resolve_run_dirs(cfg, run_id)
+        resume_flag = False
+
+    os.makedirs(run_dir, exist_ok=True)
+    os.makedirs(ckpt_dir, exist_ok=True)
+    os.makedirs(os.path.join(run_dir, "samples"), exist_ok=True)
+    os.makedirs(os.path.join(run_dir, "eval"), exist_ok=True)
+
+    run_section = _ensure_section(cfg, "run")
+    run_section["id"] = run_id
+    run_section["dir"] = run_dir
+
+    checkpoint_section = _ensure_section(cfg, "checkpoint")
+    checkpoint_section["dir"] = ckpt_dir
+
+    logging_section = _ensure_section(cfg, "logging")
+    logging_section["dir"] = run_dir
+
+    wandb_section = cfg.get("wandb")
+    if isinstance(wandb_section, dict) and wandb_section.get("enabled") is True:
+        if not wandb_section.get("name"):
+            wandb_section["name"] = run_id
+        if not wandb_section.get("dir"):
+            wandb_section["dir"] = run_dir
+
+    meta_cfg = cfg.get("_meta", {})
+    config_path = meta_cfg.get("config_path") if isinstance(meta_cfg, dict) else None
+    overrides = meta_cfg.get("overrides", []) if isinstance(meta_cfg, dict) else []
+    should_overwrite = not resume_flag
+
+    if config_path and os.path.isfile(config_path):
+        snapshot_path = os.path.join(run_dir, "config.toml")
+        if should_overwrite or not os.path.exists(snapshot_path):
+            shutil.copy2(config_path, snapshot_path)
+
+    if overrides:
+        overrides_path = os.path.join(run_dir, "overrides.txt")
+        if should_overwrite or not os.path.exists(overrides_path):
+            with open(overrides_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(str(override) for override in overrides) + "\n")
+
+    resolved_path = os.path.join(run_dir, "config.resolved.json")
+    if should_overwrite or not os.path.exists(resolved_path):
+        with open(resolved_path, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=True, default=_json_default)
+
     device_str = _get(cfg, "run.device", "cpu")
     seed = _get(cfg, "run.seed", 0)
     max_steps = _get(cfg, "training.max_steps")
@@ -87,8 +171,6 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     grad_clip = _get(cfg, "training.grad_clip")
     ckpt_dir = _get(cfg, "checkpoint.dir", "checkpoints")
     ckpt_every_epochs = int(_get(cfg, "checkpoint.every_epochs", 0))
-    resume_path = _get(cfg, "run.resume")
-    resume_flag = bool(resume_path)
     logger, log_every, jsonl_path = build_logger(cfg, resume=resume_flag)
     max_steps_value = int(max_steps) if max_steps is not None else None
 
@@ -222,7 +304,13 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     logging_cfg = cfg.get("logging", {})
     if not isinstance(logging_cfg, dict):
         logging_cfg = {}
-    summary = {"final_step": global_step, "final_checkpoint": final_path}
+    summary = {
+        "final_step": global_step,
+        "final_checkpoint": final_path,
+        "run_id": run_id,
+        "run_dir": run_dir,
+        "checkpoint_dir": ckpt_dir,
+    }
     summary["log_dir"] = logging_cfg.get("dir", ckpt_dir)
     summary["metrics_jsonl"] = jsonl_path
     return summary

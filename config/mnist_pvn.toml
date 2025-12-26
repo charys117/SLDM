@@ -1,7 +1,9 @@
 [run]
-device = "cuda"      
-seed = 0                
-resume = ""          
+device = "cuda"
+seed = 0
+output_root = "runs"
+name = "mnist-pvn"
+resume = ""
 
 [data]
 name = "mnist"
@@ -76,7 +78,6 @@ enabled = true
 rate = 0.99
 
 [checkpoint]
-dir = "checkpoints/mnist_pvn"
 every_epochs = 300
 
 [training]
@@ -90,7 +91,6 @@ grad_clip = 0.0          # set to 0.0 or omit if your runner treats None special
 use_labels = false
 
 [logging]
-dir = "runs/mnist_pvn"
 every_steps = 50
 jsonl = true
 console = true
@@ -99,7 +99,6 @@ console = true
 enabled = true
 project = "sldm"
 entity = ""
-name = "mnist_sldm"
 mode = "online"   # offline, online
 tags = ["mnist", "sldm"]
 group = ""
