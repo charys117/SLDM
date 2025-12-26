@@ -86,10 +86,11 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     epochs = int(_get(cfg, "training.epochs", 1))
     grad_clip = _get(cfg, "training.grad_clip")
     ckpt_dir = _get(cfg, "checkpoint.dir", "checkpoints")
-    ckpt_every = int(_get(cfg, "checkpoint.every_steps", 0))
+    ckpt_every_epochs = int(_get(cfg, "checkpoint.every_epochs", 0))
     resume_path = _get(cfg, "run.resume")
     resume_flag = bool(resume_path)
     logger, log_every, jsonl_path = build_logger(cfg, resume=resume_flag)
+    max_steps_value = int(max_steps) if max_steps is not None else None
 
     device = torch.device(device_str)
     _seed_all(seed)
@@ -184,20 +185,25 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 }
                 logger.log(metrics, step=global_step)
 
-            if ckpt_every and (global_step % ckpt_every == 0):
-                save_checkpoint(
-                    os.path.join(ckpt_dir, f"step_{global_step}.pt"),
-                    model,
-                    optimizer,
-                    epoch=epoch,
-                    step=global_step,
-                    extra={"cfg": cfg},
-                    ema=ema,
-                )
-
-            if max_steps is not None and global_step >= int(max_steps):
+            if max_steps_value is not None and global_step >= max_steps_value:
                 break
-        if max_steps is not None and global_step >= int(max_steps):
+
+        if (
+            ckpt_every_epochs > 0
+            and (epoch + 1) % ckpt_every_epochs == 0
+            and (max_steps_value is None or global_step < max_steps_value)
+        ):
+            save_checkpoint(
+                os.path.join(ckpt_dir, f"epoch_{epoch + 1}.pt"),
+                model,
+                optimizer,
+                epoch=epoch,
+                step=global_step,
+                extra={"cfg": cfg},
+                ema=ema,
+            )
+
+        if max_steps_value is not None and global_step >= max_steps_value:
             break
 
     final_path = os.path.join(ckpt_dir, "last.pt")

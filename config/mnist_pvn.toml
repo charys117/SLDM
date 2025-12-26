@@ -77,7 +77,7 @@ rate = 0.99
 
 [checkpoint]
 dir = "checkpoints/mnist_pvn"
-every_steps = 300
+every_epochs = 300
 
 [training]
 epochs = 900

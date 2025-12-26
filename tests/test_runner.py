@@ -31,15 +31,15 @@ def test_train_from_config_saves_and_resumes(tmp_path):
         "model": {"type": "toy"},
         "optim": {"name": "adam", "lr": 1e-3, "weight_decay": 0.0},
         "ema": {"enabled": True, "rate": 0.9},
-        "checkpoint": {"dir": str(ckpt_dir), "every_steps": 2},
-        "training": {"epochs": 1, "max_steps": 3, "grad_clip": 1.0, "use_labels": False},
+        "checkpoint": {"dir": str(ckpt_dir), "every_epochs": 1},
+        "training": {"epochs": 1, "max_steps": 5, "grad_clip": 1.0, "use_labels": False},
     }
 
     out1 = train_from_config(cfg)
     assert os.path.exists(out1["final_checkpoint"])
-    assert out1["final_step"] == 3
+    assert out1["final_step"] == 4
 
-    # Resume for 2 more steps
+    # Resume for 1 more step
     cfg2 = dict(cfg)
     cfg2["run"] = dict(cfg["run"])
     cfg2["training"] = dict(cfg["training"])
