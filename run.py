@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-import core.config as config
+from core.config import load_config
 from core.runner import train_from_config
 
 
@@ -25,7 +25,7 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = _parse_args()
-    cfg = config.load_config(args.config, args.overrides)
+    cfg = load_config(args.config, args.overrides)
     summary = train_from_config(cfg)
     print(
         f"Training complete: step={summary['final_step']} "
