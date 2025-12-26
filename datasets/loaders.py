@@ -101,6 +101,7 @@ def build_dataloaders(
     seed: int = 0,
     augment: bool = True,
     output_range: str = "-1,1",
+    image_size: int | None = None,
     download: bool = True,
     pin_memory: bool = True,
     persistent_workers: bool = True,
@@ -108,10 +109,18 @@ def build_dataloaders(
 ):
     """Construct train/val/test dataloaders and return them with dataset metadata."""
     train_transform = build_transforms(
-        name=name, train=True, augment=augment, output_range=output_range
+        name=name,
+        train=True,
+        augment=augment,
+        output_range=output_range,
+        image_size=image_size,
     )
     test_transform = build_transforms(
-        name=name, train=False, augment=False, output_range=output_range
+        name=name,
+        train=False,
+        augment=False,
+        output_range=output_range,
+        image_size=image_size,
     )
 
     ds_train_full = build_dataset(
@@ -134,4 +143,8 @@ def build_dataloaders(
         drop_last=drop_last,
     )
 
-    return loaders, dataset_meta(name)
+    meta = dataset_meta(name)
+    if image_size is not None:
+        meta = dict(meta)
+        meta["resolution"] = int(image_size)
+    return loaders, meta

@@ -18,16 +18,20 @@ def build_transforms(
     train: bool,
     augment: bool = True,
     output_range: str = "-1,1",
+    image_size: int | None = None,
 ):
     """Build torchvision transforms for the requested dataset."""
     meta = dataset_meta(name)
     name = name.lower()
+    target_size = int(image_size) if image_size is not None else int(meta["resolution"])
 
     transforms: list = []
+    if target_size != meta["resolution"]:
+        transforms.append(T.Resize((target_size, target_size)))
     if name == "cifar10" and train and augment:
         transforms.extend(
             [
-                T.RandomCrop(32, padding=4),
+                T.RandomCrop(target_size, padding=4),
                 T.RandomHorizontalFlip(p=0.5),
             ]
         )

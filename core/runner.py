@@ -105,6 +105,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             seed=int(_get(cfg, "run.seed", 0)),
             augment=bool(_get(cfg, "data.augment", True)),
             output_range=_get(cfg, "data.output_range", "-1,1"),
+            image_size=_get(cfg, "data.image_size"),
             download=bool(_get(cfg, "data.download", True)),
             pin_memory=bool(_get(cfg, "loader.pin_memory", True)),
             persistent_workers=bool(_get(cfg, "loader.persistent_workers", True)),
