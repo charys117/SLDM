@@ -168,7 +168,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             loss = loss_fn(model, batch)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
-            if grad_clip is not None:
+            if grad_clip is not None and float(grad_clip) > 0:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), float(grad_clip))
             optimizer.step()
             if ema is not None:
