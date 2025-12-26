@@ -1,4 +1,3 @@
-from .ddpm import Model as DDPMModel
+from .ddpm import Model, Model as DDPMModel
 
-__all__ = ["DDPMModel"]
-
+__all__ = ["Model", "DDPMModel"]

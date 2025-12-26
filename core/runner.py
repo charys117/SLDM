@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+from typing import Any, Dict, Optional
+import os
+
+import torch
+from torch.utils.data import DataLoader, TensorDataset
+
+from datasets.loaders import build_dataloaders
+from diffusion.schedule import NoiseSchedule
+from training.objectives import make_epsilon_loss_fn
+from training.engine import to_device
+from training.checkpoint import save_checkpoint, load_checkpoint
+from training.ema import EMA
+from models import Model as DDPMModel
+
+
+def _get(cfg: Dict[str, Any], path: str, default: Any = None) -> Any:
+    current: Any = cfg
+    for key in path.split("."):
+        if not isinstance(current, dict) or key not in current:
+            return default
+        current = current[key]
+    return current
+
+
+def _seed_all(seed: Optional[int]) -> None:
+    if seed is None:
+        return
+    torch.manual_seed(int(seed))
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(int(seed))
+
+
+def _build_synthetic_loaders(cfg: Dict[str, Any]) -> dict:
+    channels = int(_get(cfg, "data.channels", 1))
+    image_size = int(_get(cfg, "data.image_size", 32))
+    batch_size = int(_get(cfg, "loader.batch_size", 8))
+    num_samples = int(_get(cfg, "data.num_samples", batch_size * 4))
+    num_samples = max(1, num_samples)
+
+    x = torch.randn(num_samples, channels, image_size, image_size).clamp(-1, 1)
+    y = torch.randint(0, 10, (num_samples,))
+
+    dataset = TensorDataset(x, y)
+    loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=0)
+    return {"train": loader}
+
+
+def _build_model(cfg: Dict[str, Any], device: torch.device) -> torch.nn.Module:
+    model_type = str(_get(cfg, "model.type", "ddpm")).lower()
+    channels = int(_get(cfg, "data.channels", 1))
+
+    if model_type == "toy":
+        class ToyModel(torch.nn.Module):
+            def __init__(self, channels: int) -> None:
+                super().__init__()
+                self.conv = torch.nn.Conv2d(channels, channels, kernel_size=1)
+
+            def forward(self, x, t, y=None):
+                return self.conv(x)
+
+        model = ToyModel(channels=channels)
+    else:
+        model_cfg = _get(cfg, "model", {})
+        p = {
+            "data": {
+                "channels": channels,
+                "image_size": int(_get(cfg, "data.image_size", 32)),
+            },
+            "model": dict(model_cfg) if isinstance(model_cfg, dict) else {},
+            "diffusion": {
+                "diffusion_steps": int(_get(cfg, "diffusion.steps", 1000)),
+            },
+        }
+        model = DDPMModel(p)
+
+    return model.to(device)
+
+
+def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    device_str = _get(cfg, "run.device", "cpu")
+    seed = _get(cfg, "run.seed", 0)
+    max_steps = _get(cfg, "training.max_steps")
+    epochs = int(_get(cfg, "training.epochs", 1))
+    grad_clip = _get(cfg, "training.grad_clip")
+    ckpt_dir = _get(cfg, "checkpoint.dir", "checkpoints")
+    ckpt_every = int(_get(cfg, "checkpoint.every_steps", 0))
+    resume_path = _get(cfg, "run.resume")
+
+    device = torch.device(device_str)
+    _seed_all(seed)
+
+    data_name = str(_get(cfg, "data.name", "synthetic")).lower()
+    if data_name == "synthetic":
+        loaders = _build_synthetic_loaders(cfg)
+        train_loader = loaders["train"]
+    else:
+        loaders, _ = build_dataloaders(
+            name=_get(cfg, "data.name"),
+            root=_get(cfg, "data.root"),
+            batch_size=int(_get(cfg, "loader.batch_size", 1)),
+            num_workers=int(_get(cfg, "loader.num_workers", 0)),
+            val_split=int(_get(cfg, "data.val_split", 0)),
+            seed=int(_get(cfg, "run.seed", 0)),
+            augment=bool(_get(cfg, "data.augment", True)),
+            output_range=_get(cfg, "data.output_range", "-1,1"),
+            download=bool(_get(cfg, "data.download", True)),
+            pin_memory=bool(_get(cfg, "loader.pin_memory", True)),
+            persistent_workers=bool(_get(cfg, "loader.persistent_workers", True)),
+            drop_last=bool(_get(cfg, "loader.drop_last", True)),
+        )
+        train_loader = loaders["train"]
+
+    model = _build_model(cfg, device=device)
+
+    sched = NoiseSchedule(
+        alpha=float(_get(cfg, "diffusion.alpha", 1.0)),
+        diffusion_steps=int(_get(cfg, "diffusion.steps", 1000)),
+        time_spacing=_get(cfg, "diffusion.time_spacing", "linear"),
+        scale=_get(cfg, "diffusion.scale", "scale_preserving"),
+        device=device,
+        dtype=torch.float32,
+    )
+
+    loss_fn = make_epsilon_loss_fn(
+        schedule=sched,
+        alpha=float(_get(cfg, "diffusion.alpha", 1.0)),
+        beta=float(_get(cfg, "diffusion.beta", 0.0)),
+        noise_mode=_get(cfg, "diffusion.noise_mode", "pvn"),
+        lploss=float(_get(cfg, "diffusion.lploss", 2.0)),
+        rescale_timesteps=bool(_get(cfg, "diffusion.rescale_timesteps", True)),
+        clamp_a=_get(cfg, "diffusion.clamp_a"),
+        clamp_v=_get(cfg, "diffusion.clamp_v"),
+        clamp_eps=_get(cfg, "diffusion.clamp_eps"),
+        use_labels=bool(_get(cfg, "training.use_labels", False)),
+    )
+
+    optim_name = str(_get(cfg, "optim.name", "adam")).lower()
+    lr = float(_get(cfg, "optim.lr", 1e-4))
+    weight_decay = float(_get(cfg, "optim.weight_decay", 0.0))
+    if optim_name == "adam":
+        optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+    elif optim_name == "adamw":
+        optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    else:
+        raise ValueError(f"Unsupported optimizer: {optim_name}")
+
+    ema = EMA(model, decay=float(_get(cfg, "ema.rate", 0.999))) if _get(cfg, "ema.enabled", False) else None
+
+    if resume_path:
+        ckpt = load_checkpoint(resume_path, model, optimizer, map_location=device, ema=ema)
+        start_epoch = int(ckpt["epoch"]) + 1
+        global_step = int(ckpt["step"])
+    else:
+        start_epoch = 0
+        global_step = 0
+
+    epoch = start_epoch
+    for epoch in range(start_epoch, start_epoch + epochs):
+        model.train()
+        for batch in train_loader:
+            batch = to_device(batch, device)
+            loss = loss_fn(model, batch)
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            if grad_clip is not None:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), float(grad_clip))
+            optimizer.step()
+            if ema is not None:
+                ema.update(model)
+            global_step += 1
+
+            if ckpt_every and (global_step % ckpt_every == 0):
+                save_checkpoint(
+                    os.path.join(ckpt_dir, f"step_{global_step}.pt"),
+                    model,
+                    optimizer,
+                    epoch=epoch,
+                    step=global_step,
+                    extra={"cfg": cfg},
+                    ema=ema,
+                )
+
+            if max_steps is not None and global_step >= int(max_steps):
+                break
+        if max_steps is not None and global_step >= int(max_steps):
+            break
+
+    final_path = os.path.join(ckpt_dir, "last.pt")
+    save_checkpoint(
+        final_path,
+        model,
+        optimizer,
+        epoch=epoch,
+        step=global_step,
+        extra={"cfg": cfg},
+        ema=ema,
+    )
+
+    return {"final_step": global_step, "final_checkpoint": final_path}

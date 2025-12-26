@@ -1,18 +1,37 @@
-from pathlib import Path
-from tap import Tap
-from core import config, load_config
+from __future__ import annotations
+
+import argparse
+
+import core.config as config
+from core.runner import train_from_config
 
 
-class Args(Tap):
-    config: Path = "./config/default.toml"
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train with a config file.")
+    parser.add_argument(
+        "--config",
+        default="config/default.toml",
+        help="Path to configuration file",
+    )
+    parser.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        help="Override config key with KEY=VALUE (repeatable).",
+    )
+    return parser.parse_args()
 
-    def configure(self):
-        self.add_argument("-c", "--config", help="Path to configuration file")
+
+def main() -> None:
+    args = _parse_args()
+    cfg = config.load_config(args.config, args.overrides)
+    summary = train_from_config(cfg)
+    print(
+        f"Training complete: step={summary['final_step']} "
+        f"checkpoint={summary['final_checkpoint']}"
+    )
 
 
-args = Args().parse_args()
-load_config(args.config)
-print(f"Loaded configuration for: {config.name}")
-if config.debug:
-    print("Debug mode enabled")
-print(config.train.test)
+if __name__ == "__main__":
+    main()
