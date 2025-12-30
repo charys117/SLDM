@@ -173,6 +173,20 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     ckpt_every_epochs = int(_get(cfg, "checkpoint.every_epochs", 0))
     logger, log_every, jsonl_path = build_logger(cfg, resume=resume_flag)
     max_steps_value = int(max_steps) if max_steps is not None else None
+    eval_cfg = cfg.get("eval", {})
+    if not isinstance(eval_cfg, dict):
+        eval_cfg = {}
+    eval_enabled = bool(eval_cfg.get("enabled", False))
+    every_epochs = int(eval_cfg.get("every_epochs", 0) or 0)
+    every_steps = int(eval_cfg.get("every_steps", 0) or 0)
+    at_end = bool(eval_cfg.get("at_end", False))
+    last_eval_step: int | None = None
+
+    def _should_eval_step(step: int) -> bool:
+        return eval_enabled and every_steps > 0 and (step % every_steps == 0)
+
+    def _should_eval_epoch(epoch_1based: int) -> bool:
+        return eval_enabled and every_epochs > 0 and (epoch_1based % every_epochs == 0)
 
     device = torch.device(device_str)
     _seed_all(seed)
@@ -243,6 +257,34 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         start_epoch = 0
         global_step = 0
 
+    def run_eval(epoch: int, step: int) -> float | None:
+        nonlocal last_eval_step
+        if last_eval_step == step:
+            return None
+        last_eval_step = step
+        eval_ckpt_path = os.path.join(ckpt_dir, f"eval_epoch_{epoch}_step_{step}.pt")
+        save_checkpoint(
+            eval_ckpt_path,
+            model,
+            optimizer,
+            epoch=epoch,
+            step=step,
+            extra={"cfg": cfg, "purpose": "eval"},
+            ema=ema,
+        )
+        from core.eval_fid import evaluate_fid_from_checkpoint
+
+        with torch.no_grad():
+            out = evaluate_fid_from_checkpoint(
+                eval_ckpt_path,
+                cfg=cfg,
+                overrides=None,
+                append_jsonl=False,
+            )
+        fid = float(out["fid"])
+        logger.log({"fid": fid, "epoch": int(epoch)}, step=step)
+        return fid
+
     epoch = start_epoch
     for epoch in range(start_epoch, start_epoch + epochs):
         model.train()
@@ -258,6 +300,9 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 ema.update(model)
             global_step += 1
 
+            if _should_eval_step(global_step):
+                run_eval(epoch + 1, global_step)
+
             if log_every > 0 and (global_step % log_every == 0):
                 lr = optimizer.param_groups[0].get("lr", None)
                 metrics = {
@@ -269,6 +314,9 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
             if max_steps_value is not None and global_step >= max_steps_value:
                 break
+
+        if _should_eval_epoch(epoch + 1):
+            run_eval(epoch + 1, global_step)
 
         if (
             ckpt_every_epochs > 0
@@ -298,6 +346,9 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         extra={"cfg": cfg},
         ema=ema,
     )
+
+    if at_end and eval_enabled:
+        run_eval(epoch + 1, global_step)
 
     logger.close()
 

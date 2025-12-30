@@ -193,6 +193,8 @@ def evaluate_fid_from_checkpoint(
     checkpoint_path: str,
     cfg: dict | None = None,
     overrides: list[str] | None = None,
+    *,
+    append_jsonl: bool = True,
 ) -> dict:
     _, run_dir, _ = infer_run_dir_from_resume(checkpoint_path)
 
@@ -232,6 +234,8 @@ def evaluate_fid_from_checkpoint(
         ema = EMA(model, decay=float(_get(cfg_data, "ema.rate", 0.99)))
         ema.load_state_dict(checkpoint["ema"])
         ema.copy_to(model)
+    else:
+        print("EMA enabled but no EMA found in checkpoint.")
 
     model.eval()
 
@@ -375,10 +379,11 @@ def evaluate_fid_from_checkpoint(
     with open(latest_path, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=True)
 
-    metrics_path = os.path.join(run_dir, "metrics.jsonl")
-    if os.path.isfile(metrics_path):
-        with open(metrics_path, "a", encoding="utf-8") as f:
-            record = {"step": step, "event": "eval/fid", "fid": fid}
-            f.write(json.dumps(record, ensure_ascii=True) + "\n")
+    if append_jsonl:
+        metrics_path = os.path.join(run_dir, "metrics.jsonl")
+        if os.path.isfile(metrics_path):
+            with open(metrics_path, "a", encoding="utf-8") as f:
+                record = {"step": step, "event": "eval/fid", "fid": fid}
+                f.write(json.dumps(record, ensure_ascii=True) + "\n")
 
     return {"fid": fid, "run_dir": run_dir, "result_path": latest_path}
