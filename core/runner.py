@@ -15,6 +15,7 @@ from training.engine import to_device
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.ema import EMA
 from training.loggers import build_logger
+from training.schedulers import build_scheduler
 from models import Model as DDPMModel
 from core.naming import infer_run_dir_from_resume, resolve_run_dirs, resolve_run_id
 
@@ -252,10 +253,13 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     else:
         raise ValueError(f"Unsupported optimizer: {optim_name}")
 
+    scheduler = build_scheduler(cfg, optimizer)
     ema = EMA(model, decay=float(_get(cfg, "ema.rate", 0.999))) if _get(cfg, "ema.enabled", False) else None
 
     if resume_path:
-        ckpt = load_checkpoint(resume_path, model, optimizer, map_location=device, ema=ema)
+        ckpt = load_checkpoint(
+            resume_path, model, optimizer, map_location=device, ema=ema, scheduler=scheduler
+        )
         start_epoch = int(ckpt["epoch"]) + 1
         global_step = int(ckpt["step"])
     else:
@@ -276,6 +280,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             step=step,
             extra={"cfg": cfg, "purpose": "eval"},
             ema=ema,
+            scheduler=scheduler,
         )
         from core.eval_fid import evaluate_fid_from_checkpoint
 
@@ -294,6 +299,10 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     for epoch in range(start_epoch, start_epoch + epochs):
         model.train()
         for batch in train_loader:
+            next_step = global_step + 1
+            if scheduler is not None:
+                scheduler.step(next_step)
+
             batch = to_device(batch, device)
             loss = loss_fn(model, batch)
             optimizer.zero_grad(set_to_none=True)
@@ -303,7 +312,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             optimizer.step()
             if ema is not None:
                 ema.update(model)
-            global_step += 1
+            global_step = next_step
 
             if _should_eval_step(global_step):
                 run_eval(epoch + 1, global_step)
@@ -336,6 +345,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 step=global_step,
                 extra={"cfg": cfg},
                 ema=ema,
+                scheduler=scheduler,
             )
 
         if max_steps_value is not None and global_step >= max_steps_value:
@@ -350,6 +360,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         step=global_step,
         extra={"cfg": cfg},
         ema=ema,
+        scheduler=scheduler,
     )
 
     if at_end and eval_enabled:

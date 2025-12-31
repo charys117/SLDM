@@ -11,6 +11,7 @@ def save_checkpoint(
     step: int,
     extra: dict | None = None,
     ema=None,
+    scheduler=None,
 ):
     """
     Save a torch checkpoint dict with keys:
@@ -20,6 +21,7 @@ def save_checkpoint(
       - "step": step
       - "extra": extra (optional)
       - "ema": ema.state_dict() (optional)
+      - "scheduler": scheduler.state_dict() (optional)
     Use torch.save. Ensure directory exists if needed.
     """
     checkpoint: dict[str, t.Any] = {
@@ -33,6 +35,8 @@ def save_checkpoint(
         checkpoint["extra"] = extra
     if ema is not None:
         checkpoint["ema"] = ema.state_dict()
+    if scheduler is not None:
+        checkpoint["scheduler"] = scheduler.state_dict()
 
     dirpath = os.path.dirname(path)
     if dirpath:
@@ -47,11 +51,13 @@ def load_checkpoint(
     optimizer=None,
     map_location: t.Union[str, torch.device] = "cpu",
     ema=None,
+    scheduler=None,
 ) -> dict:
     """
     Load checkpoint, restore model state.
     If optimizer is provided and checkpoint has "optimizer", restore it too.
     If ema is provided and checkpoint has "ema", restore it too.
+    If scheduler is provided and checkpoint has "scheduler", restore it too.
     Return the loaded checkpoint dict (including epoch/step/extra).
     """
     checkpoint = torch.load(path, map_location=map_location)
@@ -61,5 +67,7 @@ def load_checkpoint(
         optimizer.load_state_dict(checkpoint["optimizer"])
     if ema is not None and checkpoint.get("ema") is not None:
         ema.load_state_dict(checkpoint["ema"])
+    if scheduler is not None and checkpoint.get("scheduler") is not None:
+        scheduler.load_state_dict(checkpoint["scheduler"])
 
     return checkpoint
