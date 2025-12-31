@@ -3,6 +3,7 @@ device = "cuda"
 seed = 0
 output_root = "runs"
 name = "mnist-pvn"
+add_suffix = true
 resume = ""
 
 [data]
