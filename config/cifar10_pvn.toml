@@ -80,7 +80,7 @@ jsonl = true
 console = true
 
 [wandb]
-enabled = false
+enabled = true
 project = "sldm"
 entity = ""
 mode = "online"        # "online" when ready
