@@ -64,7 +64,7 @@ learn_variance = false
 [optim]
 name = "adamw"
 lr = 5e-4
-weight_decay = 0.0
+weight_decay = 1e-4
 
 # Optional (if you later implement scheduler/warmup)
 schedule = "steplr"
@@ -86,7 +86,7 @@ epochs = 900
 # Optional: stop early for debugging; omit or set to 0/negative if your runner treats it as "no limit"
 # max_steps = 1000
 
-grad_clip = 0.0          # set to 0.0 or omit if your runner treats None specially
+grad_clip = 0.0 # set to 0.0 or omit if your runner treats None specially
 
 use_labels = false
 
@@ -99,6 +99,32 @@ console = true
 enabled = true
 project = "sldm"
 entity = ""
-mode = "online"   # offline, online
+mode = "online"          # offline, online
 tags = ["mnist", "sldm"]
 group = ""
+
+[eval]
+enabled = true
+
+# Choose ONE:
+every_epochs = 0 # run at end of each N epochs (1-based)
+every_steps = 0  # run every N steps (0 disables)
+
+# Always run one final eval at the end (optional)
+at_end = true
+
+# Sampling for evaluation
+steps = 1000         # optional override, else use diffusion.steps
+clip_denoised = true
+use_ema = true
+
+# FID data sizes
+num_generated = 50000
+num_real = 10000
+batch_size = 256
+real_split = "test"   # "train" | "val" | "test"
+
+[eval.fid]
+feature_extractor = "inception_v3"
+weights = "DEFAULT"
+cache_real_stats = true
