@@ -1,0 +1,81 @@
+[run]
+device = "cuda"
+seed = 0
+output_root = "runs"
+name = "cifar10_lt_dlpm_ref"
+add_suffix = true
+resume = ""
+
+[data]
+name = "cifar10_lt"
+root = "data/torchvision"
+channels = 3
+image_size = 32
+download = true
+output_range = "-1,1"
+augment = true
+val_split = 0
+
+# long-tail knobs
+imbalance_factor = 0.01
+imbalance_type = "exp"
+
+[loader]
+batch_size = 64
+num_workers = 0
+pin_memory = true
+persistent_workers = false
+drop_last = true
+
+[diffusion]
+alpha = 1.8
+beta = 0.0
+steps = 4000
+time_spacing = "linear"
+scale = "scale_preserving"
+rescale_timesteps = true
+noise_mode = "a_mixture"
+lploss = 2.0
+clamp_a = 10.0
+clamp_v = 10.0
+clamp_eps = 50.0
+
+[model]
+type = "ddpm"
+model_channels = 128
+channel_mult = [1, 2, 2, 2]
+num_res_blocks = 2
+attn_resolutions = [16, 8, 4]
+dropout = 0.0
+resamp_with_conv = true
+
+[optim]
+name = "adamw"
+lr = 2e-4
+weight_decay = 0.0
+schedule = "steplr"
+warmup = 500
+lr_step_size = 1000
+lr_gamma = 0.99
+
+[ema]
+enabled = true
+rate = 0.9999
+
+[checkpoint]
+every_steps = 100
+
+[logging]
+every_steps = 50
+jsonl = true
+console = true
+
+[wandb]
+enabled = false
+mode = "offline"
+project = "dlpm-compare"
+
+[training]
+epochs = 400
+grad_clip = 5.0
+use_labels = false

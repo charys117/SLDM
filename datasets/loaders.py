@@ -106,6 +106,8 @@ def build_dataloaders(
     pin_memory: bool = True,
     persistent_workers: bool = True,
     drop_last: bool = True,
+    imbalance_factor: float | None = None,
+    imbalance_type: str = "exp",
 ):
     """Construct train/val/test dataloaders and return them with dataset metadata."""
     train_transform = build_transforms(
@@ -124,10 +126,23 @@ def build_dataloaders(
     )
 
     ds_train_full = build_dataset(
-        name=name, root=root, train=True, transform=train_transform, download=download
+        name=name,
+        root=root,
+        train=True,
+        transform=train_transform,
+        download=download,
+        imbalance_factor=imbalance_factor,
+        imbalance_type=imbalance_type,
+        seed=seed,
     )
     ds_test = build_dataset(
-        name=name, root=root, train=False, transform=test_transform, download=download
+        name=name,
+        root=root,
+        train=False,
+        transform=test_transform,
+        download=download,
+        imbalance_factor=None,
+        seed=seed,
     )
 
     train_ds, val_ds = split_dataset(ds_train_full, val_split=val_split, seed=seed)

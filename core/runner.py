@@ -196,6 +196,9 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         loaders = _build_synthetic_loaders(cfg)
         train_loader = loaders["train"]
     else:
+        data_cfg = cfg.get("data", {})
+        if not isinstance(data_cfg, dict):
+            data_cfg = {}
         loaders, _ = build_dataloaders(
             name=_get(cfg, "data.name"),
             root=_get(cfg, "data.root"),
@@ -210,6 +213,8 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             pin_memory=bool(_get(cfg, "loader.pin_memory", True)),
             persistent_workers=bool(_get(cfg, "loader.persistent_workers", True)),
             drop_last=bool(_get(cfg, "loader.drop_last", True)),
+            imbalance_factor=data_cfg.get("imbalance_factor", None),
+            imbalance_type=data_cfg.get("imbalance_type", "exp"),
         )
         train_loader = loaders["train"]
 
