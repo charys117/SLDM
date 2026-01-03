@@ -2,7 +2,7 @@
 device = "cuda"
 seed = 0
 output_root = "runs"
-name = "cifar10_lt_dlpm_ref"
+name = "cifar10-lt-pvn"
 add_suffix = true
 resume = ""
 
@@ -14,18 +14,18 @@ image_size = 32
 download = true
 output_range = "-1,1"
 augment = true
-val_split = 0
+val_split = 0.0
 
 # long-tail knobs
 imbalance_factor = 0.01
 imbalance_type = "exp"
 
 [loader]
-batch_size = 64
-num_workers = 0
-pin_memory = true
-persistent_workers = false
+batch_size = 128
 drop_last = true
+num_workers = 4
+persistent_workers = true
+pin_memory = true
 
 [diffusion]
 alpha = 1.8
@@ -34,7 +34,7 @@ steps = 4000
 time_spacing = "linear"
 scale = "scale_preserving"
 rescale_timesteps = true
-noise_mode = "a_mixture"
+noise_mode = "pvn"
 lploss = 2.0
 clamp_a = 10.0
 clamp_v = 10.0
@@ -43,6 +43,8 @@ clamp_eps = 50.0
 [model]
 type = "ddpm"
 model_channels = 128
+learn_variance = false
+num_heads = 4
 channel_mult = [1, 2, 2, 2]
 num_res_blocks = 2
 attn_resolutions = [16, 8, 4]
@@ -53,6 +55,7 @@ resamp_with_conv = true
 name = "adamw"
 lr = 2e-4
 weight_decay = 0.0
+lr_steps = 300000
 schedule = "steplr"
 warmup = 500
 lr_step_size = 1000
@@ -63,7 +66,7 @@ enabled = true
 rate = 0.9999
 
 [checkpoint]
-every_steps = 100
+every_steps = 2000
 
 [logging]
 every_steps = 50
@@ -71,11 +74,33 @@ jsonl = true
 console = true
 
 [wandb]
-enabled = false
-mode = "offline"
-project = "dlpm-compare"
+enabled = true
+mode = "online"
+project = "sldm"
+entity = ""
+tags = ["cifar10-lt", "sldm"]
+group = ""
 
 [training]
 epochs = 400
 grad_clip = 5.0
 use_labels = false
+
+[eval]
+enabled = true
+every_epochs = 0
+every_steps = 0
+at_end = true
+
+num_generated = 50000
+num_real = 10000
+batch_size = 256
+real_split = "test"
+clip_denoised = false   # DLPM eval.dlpm.clip_denoised=false
+use_ema = true
+steps = 1000          # DLPM eval.dlpm.reverse_steps=1000 (for eval); uncomment to match
+
+[eval.fid]
+cache_real_stats = true
+feature_extractor = "inception_v3"
+weights = "DEFAULT"
