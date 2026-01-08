@@ -299,3 +299,185 @@ class PVNSampler:
         if history is not None:
             return final, torch.stack(history, dim=0)
         return final
+
+
+class GaussianSampler:
+    def __init__(
+        self,
+        schedule: NoiseSchedule,
+        *,
+        rescale_timesteps: bool = True,
+        device: torch.device | str | None = None,
+        dtype: torch.dtype | None = None,
+    ) -> None:
+        self.schedule = schedule
+        self.rescale_timesteps = rescale_timesteps
+
+        if device is None:
+            device = schedule.gammas.device
+        self.device = torch.device(device)
+
+        if dtype is None:
+            dtype = schedule.gammas.dtype
+        self.dtype = dtype
+
+    def _scale_timesteps(self, t: torch.Tensor) -> torch.Tensor:
+        T = self.schedule.gammas.shape[0]
+        return scale_timesteps(t, T, self.rescale_timesteps)
+
+    def p_mean_variance(
+        self,
+        model: torch.nn.Module,
+        x: torch.Tensor,
+        t: torch.Tensor,
+        *,
+        clip_denoised: bool = False,
+        denoised_fn=None,
+        model_kwargs: dict | None = None,
+    ) -> dict:
+        model_kwargs = {} if model_kwargs is None else model_kwargs
+        t = t.to(device=x.device, dtype=torch.long)
+
+        eps_hat = model(x, self._scale_timesteps(t), **model_kwargs)
+        x0_hat = predict_xstart(self.schedule, x, t, eps_hat)
+
+        used_denoiser = False
+        if denoised_fn is not None:
+            x0_hat = denoised_fn(x0_hat)
+            used_denoiser = True
+        if clip_denoised:
+            x0_hat = x0_hat.clamp(-1.0, 1.0)
+            used_denoiser = True
+        if used_denoiser:
+            eps_hat = predict_eps(self.schedule, x, t, x0_hat)
+
+        g, bg, s, bs = self.schedule.constants_for(tuple(x.shape))
+        g = g.to(device=x.device, dtype=x.dtype)
+        bg = bg.to(device=x.device, dtype=x.dtype)
+        s = s.to(device=x.device, dtype=x.dtype)
+        bs = bs.to(device=x.device, dtype=x.dtype)
+
+        t_prev = torch.clamp(t - 1, min=0)
+        g_t = g[t]
+        s_t = s[t]
+        bs_t = bs[t]
+        bg_prev = bg[t_prev]
+        bs_prev = bs[t_prev]
+
+        bs_t_sq = bs_t ** 2
+        bs_prev_sq = bs_prev ** 2
+        s_t_sq = s_t ** 2
+        denom = bs_t_sq + 1e-12
+
+        coef_x0 = bg_prev * s_t_sq / denom
+        coef_xt = g_t * bs_prev_sq / denom
+        mean = coef_x0 * x0_hat + coef_xt * x
+
+        var = s_t_sq * bs_prev_sq / denom
+        return {"eps": eps_hat, "x0": x0_hat, "mean": mean, "variance": var}
+
+    def p_sample(
+        self,
+        model: torch.nn.Module,
+        x: torch.Tensor,
+        t: torch.Tensor,
+        *,
+        clip_denoised: bool = False,
+        denoised_fn=None,
+        model_kwargs: dict | None = None,
+        generator: torch.Generator | None = None,
+    ) -> dict:
+        t = t.to(device=x.device, dtype=torch.long)
+        out = self.p_mean_variance(
+            model,
+            x,
+            t,
+            clip_denoised=clip_denoised,
+            denoised_fn=denoised_fn,
+            model_kwargs=model_kwargs,
+        )
+        noise = torch.randn(x.shape, device=x.device, dtype=x.dtype, generator=generator)
+        B = x.shape[0]
+        nonzero_mask = (t != 1).float().view(B, *([1] * (x.ndim - 1)))
+        sample = out["mean"] + nonzero_mask * torch.sqrt(out["variance"]) * noise
+        return {"sample": sample, **out}
+
+    def p_sample_loop_progressive(
+        self,
+        model: torch.nn.Module,
+        shape: tuple[int, ...],
+        *,
+        noise: torch.Tensor | None = None,
+        clip_denoised: bool = False,
+        denoised_fn=None,
+        model_kwargs: dict | None = None,
+        generator: torch.Generator | None = None,
+        get_sample_history: bool = False,
+    ) -> Generator[Dict[str, torch.Tensor], None, None]:
+        shape = tuple(shape)
+        if len(shape) < 2:
+            raise ValueError(f"shape must have at least 2 dims, got {shape}")
+
+        B = shape[0]
+        T = int(self.schedule.gammas.shape[0])
+
+        model_kwargs = {} if model_kwargs is None else model_kwargs
+        device = self.device
+        dtype = self.dtype
+
+        if noise is not None:
+            img = noise
+        else:
+            z0 = torch.randn(shape, device=device, dtype=dtype, generator=generator)
+            bs_T = self.schedule.barsigmas[-1].to(device=device, dtype=dtype)
+            img = bs_T * z0
+
+        yield {"sample": img}
+        for i in range(T - 1, 0, -1):
+            t = torch.full((B,), i, dtype=torch.long, device=device)
+            out = self.p_sample(
+                model,
+                img,
+                t,
+                clip_denoised=clip_denoised,
+                denoised_fn=denoised_fn,
+                model_kwargs=model_kwargs,
+                generator=generator,
+            )
+            yield out
+            img = out["sample"]
+
+    def p_sample_loop(
+        self,
+        model: torch.nn.Module,
+        shape: tuple[int, ...],
+        *,
+        noise: torch.Tensor | None = None,
+        clip_denoised: bool = False,
+        denoised_fn=None,
+        model_kwargs: dict | None = None,
+        generator: torch.Generator | None = None,
+        get_sample_history: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        final = None
+        history = [] if get_sample_history else None
+        for out in self.p_sample_loop_progressive(
+            model,
+            shape,
+            noise=noise,
+            clip_denoised=clip_denoised,
+            denoised_fn=denoised_fn,
+            model_kwargs=model_kwargs,
+            generator=generator,
+            get_sample_history=get_sample_history,
+        ):
+            final = out["sample"]
+            if history is not None:
+                history.append(final)
+
+        if final is None:
+            raise RuntimeError("Sampling loop produced no outputs.")
+
+        if history is not None:
+            return final, torch.stack(history, dim=0)
+        return final

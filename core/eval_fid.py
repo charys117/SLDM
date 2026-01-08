@@ -11,7 +11,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from core.config import apply_overrides
 from core.naming import infer_run_dir_from_resume
 from datasets.loaders import build_dataloaders
-from diffusion.sampling import PVNSampler
+from diffusion.sampling import GaussianSampler, PVNSampler
 from diffusion.schedule import NoiseSchedule
 from metrics import RunningFeatureStats, frechet_distance, get_feature_extractor
 from models import Model as DDPMModel
@@ -104,28 +104,41 @@ def _compute_stats_from_loader(
     loader: DataLoader,
     num: int,
     device: torch.device | str,
+    *,
+    show_progress: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     if num <= 0:
         raise ValueError("num must be positive.")
 
     stats: RunningFeatureStats | None = None
     collected = 0
+    progress = None
+    if show_progress:
+        from tqdm import tqdm
 
-    with torch.no_grad():
-        for images in _iter_images(loader, device):
-            if collected >= num:
-                break
-            if images.shape[0] == 0:
-                continue
-            if images.shape[0] + collected > num:
-                images = images[: num - collected]
-            feats = extractor(images)
-            if stats is None:
-                stats = RunningFeatureStats(dim=int(feats.shape[1]))
-            stats.update(feats)
-            collected = stats.n
-            if collected >= num:
-                break
+        progress = tqdm(total=num, desc="real", unit="img")
+
+    try:
+        with torch.no_grad():
+            for images in _iter_images(loader, device):
+                if collected >= num:
+                    break
+                if images.shape[0] == 0:
+                    continue
+                if images.shape[0] + collected > num:
+                    images = images[: num - collected]
+                feats = extractor(images)
+                if stats is None:
+                    stats = RunningFeatureStats(dim=int(feats.shape[1]))
+                stats.update(feats)
+                collected = stats.n
+                if progress is not None:
+                    progress.update(int(images.shape[0]))
+                if collected >= num:
+                    break
+    finally:
+        if progress is not None:
+            progress.close()
 
     if stats is None:
         raise ValueError("No images were available to compute statistics.")
@@ -195,6 +208,7 @@ def evaluate_fid_from_checkpoint(
     overrides: list[str] | None = None,
     *,
     append_jsonl: bool = True,
+    show_progress: bool | None = None,
 ) -> dict:
     _, run_dir, _ = infer_run_dir_from_resume(checkpoint_path)
 
@@ -225,6 +239,8 @@ def evaluate_fid_from_checkpoint(
         apply_overrides(cfg_data, overrides)
 
     device = torch.device(_get(cfg_data, "run.device", "cpu"))
+    if show_progress is None:
+        show_progress = bool(_get(cfg_data, "eval.progress", False))
 
     model = _build_model(cfg_data, device=device)
     model.load_state_dict(checkpoint["model"])
@@ -244,8 +260,13 @@ def evaluate_fid_from_checkpoint(
         steps = _get(cfg_data, "diffusion.steps", 1000)
     steps = int(steps)
 
+    alpha = float(_get(cfg_data, "diffusion.alpha", 1.0))
+    beta = float(_get(cfg_data, "diffusion.beta", 0.0))
+    rescale_timesteps = bool(_get(cfg_data, "diffusion.rescale_timesteps", True))
+    noise_mode = str(_get(cfg_data, "diffusion.noise_mode", "pvn")).lower()
+
     schedule = NoiseSchedule(
-        alpha=float(_get(cfg_data, "diffusion.alpha", 1.0)),
+        alpha=alpha,
         diffusion_steps=steps,
         time_spacing=_get(cfg_data, "diffusion.time_spacing", "linear"),
         scale=_get(cfg_data, "diffusion.scale", "scale_preserving"),
@@ -253,23 +274,36 @@ def evaluate_fid_from_checkpoint(
         dtype=torch.float32,
     )
 
-    clamp_p = _get(cfg_data, "eval.clamp_p")
-    if clamp_p is None:
-        clamp_p = _get(cfg_data, "diffusion.clamp_a")
-    clamp_v = _get(cfg_data, "eval.clamp_v")
-    if clamp_v is None:
-        clamp_v = _get(cfg_data, "diffusion.clamp_v")
-
-    sampler = PVNSampler(
-        schedule,
-        alpha=float(_get(cfg_data, "diffusion.alpha", 1.0)),
-        beta=float(_get(cfg_data, "diffusion.beta", 0.0)),
-        rescale_timesteps=bool(_get(cfg_data, "diffusion.rescale_timesteps", True)),
-        clamp_p=clamp_p,
-        clamp_v=clamp_v,
-        device=device,
-        dtype=torch.float32,
-    )
+    if noise_mode == "gaussian":
+        sampler = GaussianSampler(
+            schedule,
+            rescale_timesteps=rescale_timesteps,
+            device=device,
+            dtype=torch.float32,
+        )
+    elif noise_mode == "pvn":
+        clamp_p = _get(cfg_data, "eval.clamp_p")
+        if clamp_p is None:
+            clamp_p = _get(cfg_data, "diffusion.clamp_a")
+        clamp_v = _get(cfg_data, "eval.clamp_v")
+        if clamp_v is None:
+            clamp_v = _get(cfg_data, "diffusion.clamp_v")
+        sampler = PVNSampler(
+            schedule,
+            alpha=alpha,
+            beta=beta,
+            rescale_timesteps=rescale_timesteps,
+            clamp_p=clamp_p,
+            clamp_v=clamp_v,
+            device=device,
+            dtype=torch.float32,
+        )
+    elif noise_mode == "a_mixture":
+        raise NotImplementedError(
+            "FID eval does not yet implement sampling for noise_mode='a_mixture'."
+        )
+    else:
+        raise ValueError(f"Unsupported diffusion.noise_mode: {noise_mode}")
 
     extractor_name = str(
         _get(cfg_data, "eval.fid.feature_extractor", "inception_v3")
@@ -318,7 +352,11 @@ def evaluate_fid_from_checkpoint(
         else:
             real_loader = _choose_loader(loaders, requested_split)
             real_mu, real_cov = _compute_stats_from_loader(
-                extractor, real_loader, num_real, device
+                extractor,
+                real_loader,
+                num_real,
+                device,
+                show_progress=bool(show_progress),
             )
             if cache_real:
                 torch.save({"mu": real_mu, "cov": real_cov}, cache_path)
@@ -333,22 +371,33 @@ def evaluate_fid_from_checkpoint(
 
     gen_stats: RunningFeatureStats | None = None
     generated = 0
+    progress = None
+    if show_progress:
+        from tqdm import tqdm
 
-    with torch.no_grad():
-        while generated < num_generated:
-            b = min(batch_size, num_generated - generated)
-            images = sampler.p_sample_loop(
-                model,
-                shape=(b, channels, image_size, image_size),
-                clip_denoised=clip_denoised,
-                generator=generator,
-            )
-            images = images.clamp(-1, 1)
-            feats = extractor(images)
-            if gen_stats is None:
-                gen_stats = RunningFeatureStats(dim=int(feats.shape[1]))
-            gen_stats.update(feats)
-            generated = gen_stats.n
+        progress = tqdm(total=num_generated, desc="generated", unit="img")
+
+    try:
+        with torch.no_grad():
+            while generated < num_generated:
+                b = min(batch_size, num_generated - generated)
+                images = sampler.p_sample_loop(
+                    model,
+                    shape=(b, channels, image_size, image_size),
+                    clip_denoised=clip_denoised,
+                    generator=generator,
+                )
+                images = images.clamp(-1, 1)
+                feats = extractor(images)
+                if gen_stats is None:
+                    gen_stats = RunningFeatureStats(dim=int(feats.shape[1]))
+                gen_stats.update(feats)
+                generated = gen_stats.n
+                if progress is not None:
+                    progress.update(int(b))
+    finally:
+        if progress is not None:
+            progress.close()
 
     if gen_stats is None:
         raise RuntimeError("Failed to generate any samples for FID evaluation.")

@@ -1,6 +1,10 @@
-import os
 import json
+import os
 
+import pytest
+import torch
+
+import core.eval_fid as eval_module
 from core.runner import train_from_config
 from core.eval_fid import evaluate_fid_from_checkpoint
 
@@ -46,3 +50,95 @@ def test_eval_fid_identity_extractor_smoke(tmp_path):
     with open(out_eval["result_path"], "r", encoding="utf-8") as f:
         payload = json.load(f)
     assert "fid" in payload
+
+
+@pytest.mark.parametrize(
+    ("noise_mode", "alpha", "beta", "expected"),
+    [
+        ("gaussian", 2.0, 0.0, "gaussian"),
+        ("pvn", 1.8, 0.2, "pvn"),
+    ],
+)
+def test_eval_fid_respects_noise_mode(monkeypatch, tmp_path, noise_mode, alpha, beta, expected):
+    used = {"gaussian": 0, "pvn": 0}
+
+    class _StubSampler:
+        def __init__(self, schedule, **_kwargs):
+            self.schedule = schedule
+
+        def p_sample_loop(self, _model, shape, **_kwargs):
+            return torch.zeros(
+                shape,
+                device=self.schedule.gammas.device,
+                dtype=self.schedule.gammas.dtype,
+            )
+
+    class _StubGaussianSampler(_StubSampler):
+        def __init__(self, *args, **kwargs):
+            used["gaussian"] += 1
+            super().__init__(*args, **kwargs)
+
+    class _StubPVNSampler(_StubSampler):
+        def __init__(self, *args, **kwargs):
+            used["pvn"] += 1
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(eval_module, "GaussianSampler", _StubGaussianSampler)
+    monkeypatch.setattr(eval_module, "PVNSampler", _StubPVNSampler)
+
+    cfg = {
+        "run": {"device": "cpu", "seed": 0},
+        "data": {
+            "name": "synthetic",
+            "channels": 1,
+            "image_size": 8,
+            "output_range": "-1,1",
+            "val_split": 0,
+            "root": "",
+            "num_samples": 4,
+        },
+        "loader": {
+            "batch_size": 2,
+            "num_workers": 0,
+            "pin_memory": False,
+            "persistent_workers": False,
+            "drop_last": True,
+        },
+        "diffusion": {
+            "alpha": alpha,
+            "beta": beta,
+            "steps": 4,
+            "time_spacing": "linear",
+            "scale": "scale_preserving",
+            "rescale_timesteps": True,
+            "noise_mode": noise_mode,
+            "lploss": 2.0,
+            "clamp_a": 5.0,
+            "clamp_v": 5.0,
+            "clamp_eps": 50.0,
+        },
+        "model": {"type": "toy"},
+        "eval": {
+            "num_generated": 4,
+            "num_real": 4,
+            "batch_size": 2,
+            "real_split": "train",
+            "clip_denoised": True,
+            "use_ema": False,
+            "fid": {
+                "feature_extractor": "identity",
+                "cache_real_stats": False,
+                "weights": None,
+            },
+        },
+    }
+
+    model = eval_module._build_model(cfg, device=torch.device("cpu"))
+    ckpt_path = tmp_path / "ckpt.pt"
+    torch.save({"model": model.state_dict(), "step": 0}, ckpt_path)
+
+    out_eval = evaluate_fid_from_checkpoint(str(ckpt_path), cfg=cfg)
+    assert out_eval["fid"] >= 0.0
+    assert used[expected] == 1
+    other = "pvn" if expected == "gaussian" else "gaussian"
+    assert used[other] == 0
