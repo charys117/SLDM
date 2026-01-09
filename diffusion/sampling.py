@@ -7,6 +7,7 @@ import torch
 
 from .forward import predict_eps, predict_xstart
 from .schedule import NoiseSchedule
+from .utils import scale_timesteps
 from tools.levy_stable import rvs as levy_stable_rvs
 
 
