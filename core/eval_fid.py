@@ -14,8 +14,8 @@ from datasets.loaders import build_dataloaders
 from diffusion.sampling import GaussianSampler, PVNSampler
 from diffusion.schedule import NoiseSchedule
 from metrics import RunningFeatureStats, frechet_distance, get_feature_extractor
-from models import Model as DDPMModel
 from training.ema import EMA
+from core.openai_ddpm import build_model_and_diffusion
 
 
 def _get(cfg: dict, path: str, default: Any = None) -> Any:
@@ -42,18 +42,7 @@ def _build_model(cfg: dict, device: torch.device) -> torch.nn.Module:
 
         model = ToyModel(channels=channels)
     else:
-        model_cfg = _get(cfg, "model", {})
-        p = {
-            "data": {
-                "channels": channels,
-                "image_size": int(_get(cfg, "data.image_size", 32)),
-            },
-            "model": dict(model_cfg) if isinstance(model_cfg, dict) else {},
-            "diffusion": {
-                "diffusion_steps": int(_get(cfg, "diffusion.steps", 1000)),
-            },
-        }
-        model = DDPMModel(p)
+        model, _ = build_model_and_diffusion(cfg)
 
     return model.to(device)
 
@@ -242,7 +231,15 @@ def evaluate_fid_from_checkpoint(
     if show_progress is None:
         show_progress = bool(_get(cfg_data, "eval.progress", False))
 
-    model = _build_model(cfg_data, device=device)
+    model_type = str(_get(cfg_data, "model.type", "ddpm")).lower()
+
+    if model_type == "toy":
+        model = _build_model(cfg_data, device=device)
+        diffusion = None
+    else:
+        model, diffusion = build_model_and_diffusion(cfg_data)
+        model = model.to(device)
+
     model.load_state_dict(checkpoint["model"])
 
     use_ema = bool(_get(cfg_data, "eval.use_ema", False))
@@ -255,55 +252,56 @@ def evaluate_fid_from_checkpoint(
 
     model.eval()
 
-    steps = _get(cfg_data, "eval.steps")
-    if steps is None:
-        steps = _get(cfg_data, "diffusion.steps", 1000)
-    steps = int(steps)
+    if model_type == "toy":
+        steps = _get(cfg_data, "eval.steps")
+        if steps is None:
+            steps = _get(cfg_data, "diffusion.steps", 1000)
+        steps = int(steps)
 
-    alpha = float(_get(cfg_data, "diffusion.alpha", 1.0))
-    beta = float(_get(cfg_data, "diffusion.beta", 0.0))
-    rescale_timesteps = bool(_get(cfg_data, "diffusion.rescale_timesteps", True))
-    noise_mode = str(_get(cfg_data, "diffusion.noise_mode", "pvn")).lower()
+        alpha = float(_get(cfg_data, "diffusion.alpha", 1.0))
+        beta = float(_get(cfg_data, "diffusion.beta", 0.0))
+        rescale_timesteps = bool(_get(cfg_data, "diffusion.rescale_timesteps", True))
+        noise_mode = str(_get(cfg_data, "diffusion.noise_mode", "pvn")).lower()
 
-    schedule = NoiseSchedule(
-        alpha=alpha,
-        diffusion_steps=steps,
-        time_spacing=_get(cfg_data, "diffusion.time_spacing", "linear"),
-        scale=_get(cfg_data, "diffusion.scale", "scale_preserving"),
-        device=device,
-        dtype=torch.float32,
-    )
-
-    if noise_mode == "gaussian":
-        sampler = GaussianSampler(
-            schedule,
-            rescale_timesteps=rescale_timesteps,
-            device=device,
-            dtype=torch.float32,
-        )
-    elif noise_mode == "pvn":
-        clamp_p = _get(cfg_data, "eval.clamp_p")
-        if clamp_p is None:
-            clamp_p = _get(cfg_data, "diffusion.clamp_a")
-        clamp_v = _get(cfg_data, "eval.clamp_v")
-        if clamp_v is None:
-            clamp_v = _get(cfg_data, "diffusion.clamp_v")
-        sampler = PVNSampler(
-            schedule,
+        schedule = NoiseSchedule(
             alpha=alpha,
-            beta=beta,
-            rescale_timesteps=rescale_timesteps,
-            clamp_p=clamp_p,
-            clamp_v=clamp_v,
+            diffusion_steps=steps,
+            time_spacing=_get(cfg_data, "diffusion.time_spacing", "linear"),
+            scale=_get(cfg_data, "diffusion.scale", "scale_preserving"),
             device=device,
             dtype=torch.float32,
         )
-    elif noise_mode == "a_mixture":
-        raise NotImplementedError(
-            "FID eval does not yet implement sampling for noise_mode='a_mixture'."
-        )
-    else:
-        raise ValueError(f"Unsupported diffusion.noise_mode: {noise_mode}")
+
+        if noise_mode == "gaussian":
+            sampler = GaussianSampler(
+                schedule,
+                rescale_timesteps=rescale_timesteps,
+                device=device,
+                dtype=torch.float32,
+            )
+        elif noise_mode == "pvn":
+            clamp_p = _get(cfg_data, "eval.clamp_p")
+            if clamp_p is None:
+                clamp_p = _get(cfg_data, "diffusion.clamp_a")
+            clamp_v = _get(cfg_data, "eval.clamp_v")
+            if clamp_v is None:
+                clamp_v = _get(cfg_data, "diffusion.clamp_v")
+            sampler = PVNSampler(
+                schedule,
+                alpha=alpha,
+                beta=beta,
+                rescale_timesteps=rescale_timesteps,
+                clamp_p=clamp_p,
+                clamp_v=clamp_v,
+                device=device,
+                dtype=torch.float32,
+            )
+        elif noise_mode == "a_mixture":
+            raise NotImplementedError(
+                "FID eval does not yet implement sampling for noise_mode='a_mixture'."
+            )
+        else:
+            raise ValueError(f"Unsupported diffusion.noise_mode: {noise_mode}")
 
     extractor_name = str(
         _get(cfg_data, "eval.fid.feature_extractor", "inception_v3")
@@ -368,6 +366,14 @@ def evaluate_fid_from_checkpoint(
 
     seed = _get(cfg_data, "run.seed")
     generator = _seeded_generator(device, seed if seed is not None else None)
+    use_labels = bool(
+        _get(cfg_data, "training.use_labels", False)
+        or _get(cfg_data, "model.class_cond", False)
+        or _get(cfg_data, "model.num_classes") is not None
+    )
+    num_classes = getattr(model, "num_classes", None)
+    use_ddim = bool(_get(cfg_data, "eval.use_ddim", False))
+    ddim_eta = float(_get(cfg_data, "eval.ddim_eta", 0.0))
 
     gen_stats: RunningFeatureStats | None = None
     generated = 0
@@ -381,12 +387,37 @@ def evaluate_fid_from_checkpoint(
         with torch.no_grad():
             while generated < num_generated:
                 b = min(batch_size, num_generated - generated)
-                images = sampler.p_sample_loop(
-                    model,
-                    shape=(b, channels, image_size, image_size),
-                    clip_denoised=clip_denoised,
-                    generator=generator,
-                )
+                model_kwargs = {}
+                if use_labels and num_classes is not None:
+                    model_kwargs["y"] = torch.randint(
+                        low=0, high=int(num_classes), size=(b,), device=device
+                    )
+
+                if model_type == "toy":
+                    images = sampler.p_sample_loop(
+                        model,
+                        shape=(b, channels, image_size, image_size),
+                        clip_denoised=clip_denoised,
+                        generator=generator,
+                    )
+                else:
+                    if use_ddim:
+                        images = diffusion.ddim_sample_loop(
+                            model,
+                            (b, channels, image_size, image_size),
+                            clip_denoised=clip_denoised,
+                            model_kwargs=model_kwargs,
+                            device=device,
+                            eta=ddim_eta,
+                        )
+                    else:
+                        images = diffusion.p_sample_loop(
+                            model,
+                            (b, channels, image_size, image_size),
+                            clip_denoised=clip_denoised,
+                            model_kwargs=model_kwargs,
+                            device=device,
+                        )
                 images = images.clamp(-1, 1)
                 feats = extractor(images)
                 if gen_stats is None:

@@ -17,6 +17,7 @@ def _make_p(image_size: int, channels: int, model_channels: int, channel_mult, a
             "attn_resolutions": list(attn_resolutions),
             "dropout": 0.0,
             "resamp_with_conv": True,
+            "use_scale_shift_norm": True,
         },
         "diffusion": {
             "diffusion_steps": 1000,
@@ -84,6 +85,8 @@ def test_ddpm_forward_conditional(image_size, channels, channel_mult, attn_res):
         channel_mult=channel_mult,
         attn_resolutions=attn_res,
     )
+    p["model"]["class_cond"] = True
+    p["model"]["num_classes"] = 10
 
     model = Model(p)
     model.eval()

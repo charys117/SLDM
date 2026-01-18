@@ -16,7 +16,7 @@ from training.checkpoint import save_checkpoint, load_checkpoint
 from training.ema import EMA
 from training.loggers import build_logger
 from training.schedulers import build_scheduler
-from models import Model as DDPMModel
+from core.openai_ddpm import build_model_and_diffusion, build_schedule_sampler
 from core.naming import infer_run_dir_from_resume, resolve_run_dirs, resolve_run_id
 
 try:
@@ -65,6 +65,32 @@ def _build_synthetic_loaders(cfg: Dict[str, Any]) -> dict:
     return {"train": loader}
 
 
+def _extract_x_y(batch: Any) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
+    if torch.is_tensor(batch):
+        return batch, None
+    if isinstance(batch, (tuple, list)):
+        if len(batch) == 1:
+            return batch[0], None
+        if len(batch) >= 2:
+            return batch[0], batch[1]
+        raise TypeError("Sequence batch must have at least one element.")
+    if isinstance(batch, dict):
+        x = None
+        for key in ("x0", "x", "image", "images"):
+            if key in batch:
+                x = batch[key]
+                break
+        if x is None:
+            raise TypeError("Could not extract x from batch dict.")
+        y = None
+        for key in ("y", "label", "labels"):
+            if key in batch:
+                y = batch[key]
+                break
+        return x, y
+    raise TypeError("Unsupported batch type for extracting x and y.")
+
+
 def _build_model(cfg: Dict[str, Any], device: torch.device) -> torch.nn.Module:
     model_type = str(_get(cfg, "model.type", "ddpm")).lower()
     channels = int(_get(cfg, "data.channels", 1))
@@ -80,18 +106,7 @@ def _build_model(cfg: Dict[str, Any], device: torch.device) -> torch.nn.Module:
 
         model = ToyModel(channels=channels)
     else:
-        model_cfg = _get(cfg, "model", {})
-        p = {
-            "data": {
-                "channels": channels,
-                "image_size": int(_get(cfg, "data.image_size", 32)),
-            },
-            "model": dict(model_cfg) if isinstance(model_cfg, dict) else {},
-            "diffusion": {
-                "diffusion_steps": int(_get(cfg, "diffusion.steps", 1000)),
-            },
-        }
-        model = DDPMModel(p)
+        model, _ = build_model_and_diffusion(cfg)
 
     return model.to(device)
 
@@ -219,29 +234,51 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         )
         train_loader = loaders["train"]
 
-    model = _build_model(cfg, device=device)
+    model_type = str(_get(cfg, "model.type", "ddpm")).lower()
+    use_openai = model_type != "toy"
 
-    sched = NoiseSchedule(
-        alpha=float(_get(cfg, "diffusion.alpha", 1.0)),
-        diffusion_steps=int(_get(cfg, "diffusion.steps", 1000)),
-        time_spacing=_get(cfg, "diffusion.time_spacing", "linear"),
-        scale=_get(cfg, "diffusion.scale", "scale_preserving"),
-        device=device,
-        dtype=torch.float32,
+    want_labels = bool(
+        _get(cfg, "training.use_labels", False)
+        or _get(cfg, "model.class_cond", False)
+        or _get(cfg, "model.num_classes") is not None
     )
 
-    loss_fn = make_epsilon_loss_fn(
-        schedule=sched,
-        alpha=float(_get(cfg, "diffusion.alpha", 1.0)),
-        beta=float(_get(cfg, "diffusion.beta", 0.0)),
-        noise_mode=_get(cfg, "diffusion.noise_mode", "pvn"),
-        lploss=float(_get(cfg, "diffusion.lploss", 2.0)),
-        rescale_timesteps=bool(_get(cfg, "diffusion.rescale_timesteps", True)),
-        clamp_a=_get(cfg, "diffusion.clamp_a"),
-        clamp_v=_get(cfg, "diffusion.clamp_v"),
-        clamp_eps=_get(cfg, "diffusion.clamp_eps"),
-        use_labels=bool(_get(cfg, "training.use_labels", False)),
-    )
+    if use_openai:
+        model, diffusion = build_model_and_diffusion(cfg)
+        model = model.to(device)
+        schedule_sampler = build_schedule_sampler(cfg, diffusion)
+        use_labels = want_labels
+        microbatch = int(_get(cfg, "training.microbatch", -1) or -1)
+        lr_anneal_steps = int(_get(cfg, "training.lr_anneal_steps", 0) or 0)
+    else:
+        model = _build_model(cfg, device=device)
+        diffusion = None
+        schedule_sampler = None
+        use_labels = want_labels
+        microbatch = -1
+        lr_anneal_steps = 0
+
+        sched = NoiseSchedule(
+            alpha=float(_get(cfg, "diffusion.alpha", 1.0)),
+            diffusion_steps=int(_get(cfg, "diffusion.steps", 1000)),
+            time_spacing=_get(cfg, "diffusion.time_spacing", "linear"),
+            scale=_get(cfg, "diffusion.scale", "scale_preserving"),
+            device=device,
+            dtype=torch.float32,
+        )
+
+        loss_fn = make_epsilon_loss_fn(
+            schedule=sched,
+            alpha=float(_get(cfg, "diffusion.alpha", 1.0)),
+            beta=float(_get(cfg, "diffusion.beta", 0.0)),
+            noise_mode=_get(cfg, "diffusion.noise_mode", "pvn"),
+            lploss=float(_get(cfg, "diffusion.lploss", 2.0)),
+            rescale_timesteps=bool(_get(cfg, "diffusion.rescale_timesteps", True)),
+            clamp_a=_get(cfg, "diffusion.clamp_a"),
+            clamp_v=_get(cfg, "diffusion.clamp_v"),
+            clamp_eps=_get(cfg, "diffusion.clamp_eps"),
+            use_labels=use_labels,
+        )
 
     optim_name = str(_get(cfg, "optim.name", "adam")).lower()
     lr = float(_get(cfg, "optim.lr", 1e-4))
@@ -254,6 +291,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError(f"Unsupported optimizer: {optim_name}")
 
     scheduler = build_scheduler(cfg, optimizer)
+    base_lrs = [group.get("lr", lr) for group in optimizer.param_groups]
     ema = EMA(model, decay=float(_get(cfg, "ema.rate", 0.999))) if _get(cfg, "ema.enabled", False) else None
 
     if resume_path:
@@ -295,18 +333,65 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         logger.log({"fid": fid, "epoch": int(epoch)}, step=step)
         return fid
 
+    ckpt_every_steps = int(_get(cfg, "checkpoint.every_steps", 0) or 0)
+    epochs_value = epochs if epochs is not None else 1
+    if epochs_value <= 0:
+        epochs_value = None
+
+    def _anneal_lr(step: int) -> None:
+        if lr_anneal_steps <= 0:
+            return
+        if scheduler is not None:
+            return
+        frac_done = min(float(step) / float(lr_anneal_steps), 1.0)
+        for base_lr, group in zip(base_lrs, optimizer.param_groups):
+            group["lr"] = float(base_lr) * (1.0 - frac_done)
+
+    def _backward_openai(batch_tensor: torch.Tensor, labels: Optional[torch.Tensor]) -> float:
+        if not torch.is_floating_point(batch_tensor):
+            batch_tensor = batch_tensor.float()
+        batch_size = int(batch_tensor.shape[0])
+        micro = microbatch if microbatch > 0 else batch_size
+        total_loss = 0.0
+        total_seen = 0
+
+        for idx in range(0, batch_size, micro):
+            micro_x = batch_tensor[idx : idx + micro]
+            micro_y = labels[idx : idx + micro] if labels is not None else None
+            t, weights = schedule_sampler.sample(micro_x.shape[0], device)
+            model_kwargs = {"y": micro_y} if use_labels and micro_y is not None else {}
+            losses = diffusion.training_losses(model, micro_x, t, model_kwargs=model_kwargs)
+            if hasattr(schedule_sampler, "update_with_local_losses"):
+                schedule_sampler.update_with_local_losses(t, losses["loss"].detach())
+            loss = (losses["loss"] * weights).mean()
+            loss.backward()
+            total_loss += float(loss.item()) * micro_x.shape[0]
+            total_seen += micro_x.shape[0]
+
+        return total_loss / max(total_seen, 1)
+
     epoch = start_epoch
-    for epoch in range(start_epoch, start_epoch + epochs):
+    while True:
+        if epochs_value is not None and epoch >= start_epoch + epochs_value:
+            break
         model.train()
         for batch in train_loader:
             next_step = global_step + 1
             if scheduler is not None:
                 scheduler.step(next_step)
+            _anneal_lr(next_step)
 
             batch = to_device(batch, device)
-            loss = loss_fn(model, batch)
             optimizer.zero_grad(set_to_none=True)
-            loss.backward()
+
+            if use_openai:
+                x0, y = _extract_x_y(batch)
+                loss_value = _backward_openai(x0, y)
+            else:
+                loss = loss_fn(model, batch)
+                loss.backward()
+                loss_value = float(loss.item())
+
             if grad_clip is not None and float(grad_clip) > 0:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), float(grad_clip))
             optimizer.step()
@@ -320,11 +405,23 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             if log_every > 0 and (global_step % log_every == 0):
                 lr = optimizer.param_groups[0].get("lr", None)
                 metrics = {
-                    "loss": float(loss.item()),
+                    "loss": float(loss_value),
                     "lr": float(lr) if lr is not None else None,
                     "epoch": int(epoch),
                 }
                 logger.log(metrics, step=global_step)
+
+            if ckpt_every_steps > 0 and (global_step % ckpt_every_steps == 0):
+                save_checkpoint(
+                    os.path.join(ckpt_dir, f"step_{global_step}.pt"),
+                    model,
+                    optimizer,
+                    epoch=epoch,
+                    step=global_step,
+                    extra={"cfg": cfg},
+                    ema=ema,
+                    scheduler=scheduler,
+                )
 
             if max_steps_value is not None and global_step >= max_steps_value:
                 break
@@ -350,6 +447,8 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
         if max_steps_value is not None and global_step >= max_steps_value:
             break
+
+        epoch += 1
 
     final_path = os.path.join(ckpt_dir, "last.pt")
     save_checkpoint(

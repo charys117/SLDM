@@ -1,0 +1,112 @@
+# OpenAI DDPM-style CIFAR-10 config using PVN noise.
+# Matches:
+# python scripts/image_train.py --data_dir cifar_train --image_size 32 --num_channels 128 \
+#   --num_res_blocks 3 --learn_sigma False --dropout 0.1 --diffusion_steps 1000 \
+#   --noise_schedule linear --lr 1e-4 --batch_size 128 --log_interval 100 \
+#   --save_interval 100000 --noise_sampler pvn --pvn_alpha 1.8 --pvn_beta 0.0 \
+#   --pvn_clamp_p 10.0 --pvn_clamp_v 10.0 --pvn_clamp_eps 100.0
+
+[run]
+device = "cuda"
+seed = 0
+output_root = "runs"
+name = "cifar10-ddpm-pvn"
+add_suffix = true
+resume = ""
+
+[data]
+name = "cifar10"
+root = "data/torchvision"
+channels = 3
+image_size = 32
+download = true
+output_range = "-1,1"
+augment = true
+val_split = 0.0
+
+[loader]
+batch_size = 128
+num_workers = 4
+pin_memory = true
+persistent_workers = true
+drop_last = true
+
+[model]
+type = "ddpm"
+model_channels = 128
+num_res_blocks = 3
+channel_mult = [1, 2, 2, 2]
+attention_resolutions = [16, 8]
+dropout = 0.1
+learn_sigma = false
+sigma_small = false
+num_heads = 4
+num_heads_upsample = -1
+use_checkpoint = false
+use_scale_shift_norm = true
+resamp_with_conv = true
+
+[diffusion]
+steps = 1000
+noise_schedule = "linear"
+timestep_respacing = ""
+use_kl = false
+predict_xstart = false
+rescale_timesteps = true
+rescale_learned_sigmas = true
+noise_sampler = "pvn"
+pvn_alpha = 2.0
+pvn_beta = 0.0
+# pvn_clamp_p = 10.0
+# pvn_clamp_v = 10.0
+# pvn_clamp_eps = 100.0
+
+[optim]
+name = "adamw"
+lr = 1e-4
+weight_decay = 0.0
+
+[ema]
+enabled = true
+rate = 0.9999
+
+[checkpoint]
+every_steps = 100000
+
+[logging]
+every_steps = 100
+jsonl = true
+console = true
+
+[training]
+# Set to 0 to keep training until max_steps or manual stop, similar to OpenAI's loop.
+epochs = 0
+use_labels = false
+schedule_sampler = "uniform"
+
+[wandb]
+enabled = true
+mode = "online"
+project = "sldm"
+entity = ""
+tags = ["cifar10", "sldm", "openai"]
+group = ""
+
+[eval]
+enabled = true
+every_epochs = 0
+every_steps = 200000
+at_end = true
+
+num_generated = 10000
+num_real = 10000
+batch_size = 256
+real_split = "train"
+clip_denoised = false   # DLPM eval.dlpm.clip_denoised=false
+use_ema = true
+steps = 1000          # DLPM eval.dlpm.reverse_steps=1000 (for eval); uncomment to match
+
+[eval.fid]
+cache_real_stats = true
+feature_extractor = "inception_v3"
+weights = "DEFAULT"
