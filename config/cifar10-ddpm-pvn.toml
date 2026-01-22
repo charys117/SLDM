@@ -21,7 +21,7 @@ channels = 3
 image_size = 32
 download = true
 output_range = "-1,1"
-augment = true
+augment = false
 val_split = 0.0
 
 [loader]
@@ -55,11 +55,11 @@ predict_xstart = false
 rescale_timesteps = true
 rescale_learned_sigmas = true
 noise_sampler = "pvn"
-pvn_alpha = 2.0
+pvn_alpha = 1.8
 pvn_beta = 0.0
-# pvn_clamp_p = 10.0
-# pvn_clamp_v = 10.0
-# pvn_clamp_eps = 100.0
+pvn_clamp_p = 10.0
+pvn_clamp_v = 5.0
+pvn_clamp_eps = 100.0
 
 [optim]
 name = "adamw"
@@ -79,8 +79,9 @@ jsonl = true
 console = true
 
 [training]
-# Set to 0 to keep training until max_steps or manual stop, similar to OpenAI's loop.
+# steps and epochs are mutually exclusive: set one to 0 (or both 0 for manual stop).
 epochs = 0
+steps = 0
 use_labels = false
 schedule_sampler = "uniform"
 
@@ -102,7 +103,7 @@ num_generated = 10000
 num_real = 10000
 batch_size = 256
 real_split = "train"
-clip_denoised = false   # DLPM eval.dlpm.clip_denoised=false
+clip_denoised = true  # DLPM eval.dlpm.clip_denoised=false
 use_ema = true
 steps = 1000          # DLPM eval.dlpm.reverse_steps=1000 (for eval); uncomment to match
 

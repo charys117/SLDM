@@ -82,10 +82,9 @@ rate = 0.99
 every_epochs = 300
 
 [training]
+# steps and epochs are mutually exclusive: set one to 0 (or both 0 for manual stop).
 epochs = 900
-
-# Optional: stop early for debugging; omit or set to 0/negative if your runner treats it as "no limit"
-# max_steps = 1000
+steps = 0
 
 grad_clip = 0.0 # set to 0.0 or omit if your runner treats None specially
 

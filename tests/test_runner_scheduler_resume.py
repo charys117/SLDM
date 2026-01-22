@@ -47,7 +47,7 @@ def test_runner_scheduler_lr_and_resume(tmp_path):
         },
         "ema": {"enabled": False},
         "checkpoint": {"every_steps": 0},
-        "training": {"epochs": 1, "max_steps": 3, "grad_clip": 1.0, "use_labels": False},
+        "training": {"epochs": 0, "steps": 3, "grad_clip": 1.0, "use_labels": False},
         "logging": {"every_steps": 1, "jsonl": True, "console": False},
         "wandb": {"enabled": False},
         "eval": {"enabled": False},
@@ -70,7 +70,7 @@ def test_runner_scheduler_lr_and_resume(tmp_path):
     cfg2["run"] = dict(cfg["run"])
     cfg2["training"] = dict(cfg["training"])
     cfg2["run"]["resume"] = out1["final_checkpoint"]
-    cfg2["training"]["max_steps"] = 5
+    cfg2["training"]["steps"] = 5
 
     out2 = train_from_config(cfg2)
     assert out2["final_step"] == 5

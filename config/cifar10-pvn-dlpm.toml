@@ -113,10 +113,9 @@ weights = "DEFAULT"
 cache_real_stats = true
 
 [training]
+# steps and epochs are mutually exclusive: set one to 0 (or both 0 for manual stop).
 epochs = 400            # DLPM run.epochs=400
-
-# NOTE: your runner's "max_steps" is optional; omit to train full epochs
-# max_steps = 0
+steps = 0               # set >0 with epochs=0 for step-based runs
 
 grad_clip = 5.0         # DLPM training.dlpm.grad_clip=5.0
 use_labels = false

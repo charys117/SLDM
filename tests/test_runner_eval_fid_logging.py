@@ -29,7 +29,7 @@ def test_train_time_fid_eval_logs_to_metrics_jsonl(tmp_path):
         "optim": {"name": "adam", "lr": 1e-3, "weight_decay": 0.0},
         "ema": {"enabled": True, "rate": 0.9},
         "checkpoint": {"every_steps": 0},
-        "training": {"epochs": 1, "max_steps": 2, "grad_clip": 1.0, "use_labels": False},
+        "training": {"epochs": 0, "steps": 2, "grad_clip": 1.0, "use_labels": False},
         "logging": {"every_steps": 1, "jsonl": True, "console": False},
         "wandb": {"enabled": False},
         "eval": {
@@ -80,7 +80,7 @@ def test_at_end_does_not_duplicate_with_every_epochs(tmp_path):
         "optim": {"name": "adam", "lr": 1e-3, "weight_decay": 0.0},
         "ema": {"enabled": True, "rate": 0.9},
         "checkpoint": {"every_steps": 0},
-        "training": {"epochs": 1, "max_steps": 2, "grad_clip": 1.0, "use_labels": False},
+        "training": {"epochs": 0, "steps": 2, "grad_clip": 1.0, "use_labels": False},
         "logging": {"every_steps": 1, "jsonl": True, "console": False},
         "wandb": {"enabled": False},
         "eval": {

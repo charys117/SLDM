@@ -182,13 +182,23 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
     device_str = _get(cfg, "run.device", "cpu")
     seed = _get(cfg, "run.seed", 0)
+    steps = _get(cfg, "training.steps")
     max_steps = _get(cfg, "training.max_steps")
     epochs = int(_get(cfg, "training.epochs", 1))
+    if steps is not None and max_steps is not None:
+        raise ValueError("Specify only one of training.steps or training.max_steps.")
+    if steps is None:
+        steps = max_steps
+    steps_value = int(steps) if steps is not None else 0
+    if steps_value > 0 and epochs > 0:
+        raise ValueError(
+            "training.steps and training.epochs cannot both be > 0; set one to 0."
+        )
     grad_clip = _get(cfg, "training.grad_clip")
     ckpt_dir = _get(cfg, "checkpoint.dir", "checkpoints")
     ckpt_every_epochs = int(_get(cfg, "checkpoint.every_epochs", 0))
     logger, log_every, jsonl_path = build_logger(cfg, resume=resume_flag)
-    max_steps_value = int(max_steps) if max_steps is not None else None
+    max_steps_value = steps_value if steps is not None and steps_value > 0 else None
     eval_cfg = cfg.get("eval", {})
     if not isinstance(eval_cfg, dict):
         eval_cfg = {}

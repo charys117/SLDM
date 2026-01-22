@@ -68,8 +68,8 @@ def test_new_run_creates_run_dir_and_config_snapshots(tmp_path):
             every_steps = 0
 
             [training]
-            epochs = 1
-            max_steps = 2
+            epochs = 0
+            steps = 2
             grad_clip = 1.0
             use_labels = false
 
@@ -153,8 +153,8 @@ def test_resume_keeps_same_run_dir_and_appends_metrics(tmp_path):
             every_steps = 0
 
             [training]
-            epochs = 1
-            max_steps = 2
+            epochs = 0
+            steps = 2
             grad_clip = 1.0
             use_labels = false
 
@@ -177,7 +177,7 @@ def test_resume_keeps_same_run_dir_and_appends_metrics(tmp_path):
     assert len(rows1) == 2
 
     # Resume to step 4
-    cfg2 = load_config(str(cfg_path), overrides=[f"run.resume={out1['final_checkpoint']}", "training.max_steps=4"])
+    cfg2 = load_config(str(cfg_path), overrides=[f"run.resume={out1['final_checkpoint']}", "training.steps=4"])
     out2 = train_from_config(cfg2)
 
     assert out2["run_dir"] == out1["run_dir"]

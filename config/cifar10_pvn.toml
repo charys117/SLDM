@@ -69,8 +69,9 @@ rate = 0.999            # CIFAR often benefits from a slower EMA than 0.99
 every_steps = 2000  
 
 [training]
+# steps and epochs are mutually exclusive: set one to 0 (or both 0 for manual stop).
 epochs = 800            # you can tune; CIFAR tends to need longer
-# max_steps = 0          # omit for full run; set for quick debug
+steps = 0               # set >0 with epochs=0 for step-based runs
 grad_clip = 0.0         # optional; if you don’t want it, remove this line entirely
 use_labels = false    # adjust as desired
 

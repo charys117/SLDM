@@ -32,7 +32,7 @@ def test_train_from_config_saves_and_resumes(tmp_path):
         "optim": {"name": "adam", "lr": 1e-3, "weight_decay": 0.0},
         "ema": {"enabled": True, "rate": 0.9},
         "checkpoint": {"dir": str(ckpt_dir), "every_epochs": 1},
-        "training": {"epochs": 1, "max_steps": 5, "grad_clip": 1.0, "use_labels": False},
+        "training": {"epochs": 1, "steps": 0, "grad_clip": 1.0, "use_labels": False},
     }
 
     out1 = train_from_config(cfg)
@@ -44,7 +44,8 @@ def test_train_from_config_saves_and_resumes(tmp_path):
     cfg2["run"] = dict(cfg["run"])
     cfg2["training"] = dict(cfg["training"])
     cfg2["run"]["resume"] = out1["final_checkpoint"]
-    cfg2["training"]["max_steps"] = 5
+    cfg2["training"]["steps"] = 5
+    cfg2["training"]["epochs"] = 0
 
     out2 = train_from_config(cfg2)
     assert out2["final_step"] == 5
