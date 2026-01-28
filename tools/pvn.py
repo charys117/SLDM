@@ -14,6 +14,7 @@ def rvs(
     dtype: torch.dtype | None = None,
     clamp_p: float | None = None,
     clamp_v: float | None = None,
+    mode: str = "isotropic",
 ) -> torch.Tensor:
     """
     Sample from a skewed alpha-stable distribution using the PVN decomposition.
@@ -21,9 +22,11 @@ def rvs(
     Distribution:
         Y ~ S1(alpha, beta, 1, 0)
 
-    Only the isotropic case is supported: for each batch element we draw
-    scalar P and V and broadcast them across remaining dimensions, then mix
-    with standard Gaussian noise.
+    Supported modes:
+        - "isotropic": scalar P and V per batch element, broadcast across remaining
+          dimensions (current behavior).
+        - "elementwise_v": scalar P per batch element, V sampled elementwise.
+        - "elementwise_pv": both P and V sampled elementwise.
 
     Parameters
     ----------
@@ -33,7 +36,8 @@ def rvs(
         Skewness parameter in [-1, 1]. beta = 0 yields the symmetric case.
     size : sequence of int or torch.Size
         Shape of the output tensor. The first dimension is the batch size.
-        The PVN decomposition is isotropic across the remaining dimensions.
+        In isotropic mode the PVN decomposition is broadcast across remaining
+        dimensions; elementwise modes sample per element.
     device : torch.device or str or None, optional
         Device on which to allocate the result. Defaults to CPU if None.
     dtype : torch.dtype or None, optional
@@ -43,6 +47,9 @@ def rvs(
         [0, clamp_p] after enforcing non-negativity.
     clamp_v : float or None, optional
         If not None, clamp the skewed stable variable V to [-clamp_v, clamp_v].
+    mode : str, optional
+        Controls how P and V are sampled and broadcast. Supported values are
+        "isotropic", "elementwise_v", and "elementwise_pv".
 
     Returns
     -------
@@ -83,7 +90,24 @@ def rvs(
         device = torch.device(device)
 
     dtype = dtype or torch.float32
-    
+
+    supported_modes = ("isotropic", "elementwise_v", "elementwise_pv")
+    if mode not in supported_modes:
+        raise ValueError(
+            f"Unsupported mode '{mode}'. Supported modes: {', '.join(supported_modes)}."
+        )
+
+    # Isotropic V broadcasts a per-image skew term for beta != 0; elementwise modes avoid DC shifts.
+    if mode in ("isotropic", "elementwise_v"):
+        P_size = (batch_size,)
+    else:
+        P_size = size
+
+    if mode == "isotropic":
+        V_size = (batch_size,)
+    else:
+        V_size = size
+
     alpha_t = torch.as_tensor(alpha, dtype=dtype, device=device)
     beta_t = torch.as_tensor(beta, dtype=dtype, device=device)
 
@@ -99,28 +123,26 @@ def rvs(
 
     extra_dims = size[1:]
 
-    P_1d = levy_stable.rvs(
+    P = levy_stable.rvs(
         alpha=alpha / 2.0,
         beta=1.0,
-        size=(batch_size,),
+        size=P_size,
         loc=0.0,
         scale=P_scale_t,
         generator=generator,
         device=device,
         dtype=dtype,
     )
-    P_1d = torch.clamp(P_1d, min=0.0)
+    P = torch.clamp(P, min=0.0)
     if clamp_p is not None:
-        P_1d = torch.clamp(P_1d, 0.0, float(clamp_p))
-    if extra_dims:
-        P = P_1d.view((batch_size,) + (1,) * len(extra_dims)).expand(size)
-    else:
-        P = P_1d
+        P = torch.clamp(P, 0.0, float(clamp_p))
+    if P_size == (batch_size,) and extra_dims:
+        P = P.view((batch_size,) + (1,) * len(extra_dims)).expand(size)
 
-    V_1d = levy_stable.rvs(
+    V = levy_stable.rvs(
         alpha=alpha,
         beta=1.0,
-        size=(batch_size,),
+        size=V_size,
         loc=0.0,
         scale=1.0,
         generator=generator,
@@ -128,11 +150,9 @@ def rvs(
         dtype=dtype,
     )
     if clamp_v is not None:
-        V_1d = torch.clamp(V_1d, -float(clamp_v), float(clamp_v))
-    if extra_dims:
-        V = V_1d.view((batch_size,) + (1,) * len(extra_dims)).expand(size)
-    else:
-        V = V_1d
+        V = torch.clamp(V, -float(clamp_v), float(clamp_v))
+    if V_size == (batch_size,) and extra_dims:
+        V = V.view((batch_size,) + (1,) * len(extra_dims)).expand(size)
 
     N = torch.randn(size, device=device, dtype=dtype)
     Y = eta_t * torch.sqrt(P) * N + theta_t * V

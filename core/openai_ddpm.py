@@ -34,6 +34,7 @@ _DEFAULTS = {
     "noise_sampler": "gaussian",
     "pvn_alpha": 2.0,
     "pvn_beta": 0.0,
+    "pvn_mode": "isotropic",
     "pvn_clamp_p": None,
     "pvn_clamp_v": None,
     "pvn_clamp_eps": None,
@@ -174,6 +175,7 @@ def build_model_and_diffusion(cfg: Dict[str, Any]) -> Tuple[torch.nn.Module, gd.
     noise_sampler = str(_get(cfg, "diffusion.noise_sampler", _DEFAULTS["noise_sampler"]))
     pvn_alpha = _get(cfg, "diffusion.pvn_alpha", _DEFAULTS["pvn_alpha"])
     pvn_beta = _get(cfg, "diffusion.pvn_beta", _DEFAULTS["pvn_beta"])
+    pvn_mode = _get(cfg, "diffusion.pvn_mode", _DEFAULTS["pvn_mode"])
     pvn_clamp_p = _get(cfg, "diffusion.pvn_clamp_p", _DEFAULTS["pvn_clamp_p"])
     pvn_clamp_v = _get(cfg, "diffusion.pvn_clamp_v", _DEFAULTS["pvn_clamp_v"])
     pvn_clamp_eps = _get(cfg, "diffusion.pvn_clamp_eps", _DEFAULTS["pvn_clamp_eps"])
@@ -202,6 +204,7 @@ def build_model_and_diffusion(cfg: Dict[str, Any]) -> Tuple[torch.nn.Module, gd.
         ns = PVNNoiseSampler(
             alpha=float(pvn_alpha),
             beta=float(pvn_beta),
+            mode=str(pvn_mode),
             clamp_p=pvn_clamp_p,
             clamp_v=pvn_clamp_v,
             clamp_eps=pvn_clamp_eps,

@@ -32,12 +32,14 @@ class PVNNoiseSampler(NoiseSampler):
         clamp_p: float | None = None,
         clamp_v: float | None = None,
         clamp_eps: float | None = None,
+        mode: str = "isotropic",
     ) -> None:
         self.alpha = float(alpha)
         self.beta = float(beta)
         self.clamp_p = clamp_p
         self.clamp_v = clamp_v
         self.clamp_eps = clamp_eps
+        self.mode = mode
 
     def sample(self, shape, *, device, dtype, generator=None) -> torch.Tensor:
         if abs(self.alpha - 2.0) < 1e-12 and abs(self.beta) < 1e-12:
@@ -60,6 +62,7 @@ class PVNNoiseSampler(NoiseSampler):
             dtype=dtype,
             clamp_p=self.clamp_p,
             clamp_v=self.clamp_v,
+            mode=self.mode,
         )
         if self.clamp_eps is not None:
             eps = torch.clamp(eps, -float(self.clamp_eps), float(self.clamp_eps))

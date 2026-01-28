@@ -56,9 +56,10 @@ rescale_timesteps = true
 rescale_learned_sigmas = true
 noise_sampler = "pvn"
 pvn_alpha = 1.8
-pvn_beta = 0.0
+pvn_beta = 0.2
+pvn_mode = "elementwise_pv" # [isotropic, elementwise_v, elementwise_pv]
 pvn_clamp_p = 10.0
-pvn_clamp_v = 5.0
+pvn_clamp_v = 10.0
 pvn_clamp_eps = 100.0
 
 [optim]
@@ -81,7 +82,7 @@ console = true
 [training]
 # steps and epochs are mutually exclusive: set one to 0 (or both 0 for manual stop).
 epochs = 0
-steps = 0
+steps = 500000
 use_labels = false
 schedule_sampler = "uniform"
 
