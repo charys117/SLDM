@@ -1,0 +1,115 @@
+# OpenAI DDPM-style MNIST config using PVN noise.
+# Mirrors config/cifar10-ddpm-pvn.toml, but keeps the historically used
+# MNIST settings from the earlier toy-path config:
+#   - lr = 5e-4
+#   - batch_size = 256
+#   - alpha = 1.8, beta = 0.2
+#   - clamp_p = 20, clamp_v = 20, clamp_eps = 200
+#   - final FID on test split with 50k generated samples
+
+[run]
+device = "cuda"
+seed = 0
+output_root = "runs"
+name = "mnist-ddpm-pvn"
+add_suffix = true
+resume = ""
+
+[data]
+name = "mnist"
+root = "data/torchvision"
+channels = 1
+image_size = 32
+download = true
+output_range = "-1,1"
+augment = false
+val_split = 0.0
+
+[loader]
+batch_size = 256
+num_workers = 0
+pin_memory = true
+persistent_workers = false
+drop_last = true
+
+[model]
+type = "ddpm"
+model_channels = 32
+num_res_blocks = 2
+channel_mult = [1, 2, 2, 2]
+attention_resolutions = [16, 8]
+dropout = 0.0
+learn_sigma = false
+sigma_small = false
+num_heads = 4
+num_heads_upsample = -1
+use_checkpoint = false
+use_scale_shift_norm = true
+resamp_with_conv = true
+
+[diffusion]
+steps = 1000
+noise_schedule = "linear"
+timestep_respacing = ""
+use_kl = false
+predict_xstart = false
+rescale_timesteps = true
+rescale_learned_sigmas = true
+noise_sampler = "pvn"
+pvn_alpha = 1.8
+pvn_beta = 0.2
+pvn_mode = "isotropic"
+pvn_clamp_p = 20.0
+pvn_clamp_v = 20.0
+pvn_clamp_eps = 200.0
+
+[optim]
+name = "adamw"
+lr = 5e-4
+weight_decay = 1e-4
+
+[ema]
+enabled = true
+rate = 0.99
+
+[checkpoint]
+every_epochs = 300
+
+[logging]
+every_steps = 50
+jsonl = true
+console = true
+
+[training]
+# steps and epochs are mutually exclusive: set one to 0 (or both 0 for manual stop).
+epochs = 900
+steps = 0
+use_labels = false
+schedule_sampler = "uniform"
+
+[wandb]
+enabled = true
+mode = "online"
+project = "sldm"
+entity = ""
+tags = ["mnist", "sldm", "openai"]
+group = ""
+
+[eval]
+enabled = true
+every_epochs = 0
+every_steps = 0
+at_end = true
+
+num_generated = 50000
+num_real = 10000
+batch_size = 256
+real_split = "test"
+clip_denoised = true
+use_ema = true
+steps = 1000
+
+[eval.fid]
+cache_real_stats = true
+feature_extractor = "inception_v3"
+weights = "DEFAULT"
