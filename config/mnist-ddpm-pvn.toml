@@ -58,7 +58,7 @@ rescale_learned_sigmas = true
 noise_sampler = "pvn"
 pvn_alpha = 1.8
 pvn_beta = 0.2
-pvn_mode = "isotropic"
+pvn_mode = "elementwise_v"
 pvn_clamp_p = 20.0
 pvn_clamp_v = 20.0
 pvn_clamp_eps = 200.0
@@ -107,7 +107,7 @@ batch_size = 256
 real_split = "test"
 clip_denoised = true
 use_ema = true
-steps = 1000
+steps = 100
 
 [eval.fid]
 cache_real_stats = true

@@ -57,7 +57,7 @@ rescale_learned_sigmas = true
 noise_sampler = "pvn"
 pvn_alpha = 1.8
 pvn_beta = 0.2
-pvn_mode = "elementwise_pv" # [isotropic, elementwise_v, elementwise_pv]
+pvn_mode = "elementwise_v" # [isotropic, elementwise_v, elementwise_pv]
 pvn_clamp_p = 10.0
 pvn_clamp_v = 10.0
 pvn_clamp_eps = 100.0
@@ -106,7 +106,7 @@ batch_size = 256
 real_split = "train"
 clip_denoised = true  # DLPM eval.dlpm.clip_denoised=false
 use_ema = true
-steps = 1000          # DLPM eval.dlpm.reverse_steps=1000 (for eval); uncomment to match
+steps = 100          # DLPM eval.dlpm.reverse_steps=1000 (for eval); uncomment to match
 
 [eval.fid]
 cache_real_stats = true
