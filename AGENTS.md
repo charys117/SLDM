@@ -63,12 +63,22 @@ This should create `.venv/` (or reuse it if it already exists).
 
 ### Install dependencies
 
+This project uses **uv extras** to select the PyTorch backend for the current machine.
+
+Available backends:
+
+* `cpu` — CPU-only environment
+* `cu124` — CUDA 12.4 / older GPU path
+* `cu130` — CUDA 13.0 / newer GPU path
+
+Pick **exactly one** backend extra per environment. Do **not** run bare `uv sync` in this repo, because the project intentionally leaves `torch`/`torchvision` behind extras.
+
 Because packaging layouts vary between research repos, follow what the repo currently provides:
 
 * If there is a `pyproject.toml` with locked deps:
 
   ```bash
-  uv sync
+  uv sync --extra <cpu|cu124|cu130>
   ```
 
 * If there is a `requirements.txt`:
@@ -87,10 +97,10 @@ When in doubt, prefer the **minimum** installs needed to run tests.
 
 ### Run commands via uv
 
-Use `uv run` to ensure commands execute inside `.venv`:
+Use `uv run` with the **same extra** you synced to ensure commands execute inside `.venv` against the intended PyTorch backend:
 
 ```bash
-uv run python -c "import torch; print(torch.__version__)"
+uv run --extra cu130 python -c "import torch; print(torch.__version__)"
 ```
 
 ## Testing
@@ -100,12 +110,13 @@ Tests live under `./tests` and are run with **pytest**.
 Run the full test suite:
 
 ```bash
-uv run pytest
+uv run --extra cpu pytest
 ```
 
 Guidelines for tests:
 
 * Keep tests **CPU-only** and **fast** (unit-level). Avoid long training runs.
+* Prefer the `cpu` extra for tests, even if the machine also supports CUDA.
 * Do not download datasets inside tests. Use small synthetic tensors or tiny fixtures.
 * If a change affects diffusion math, add at least one test that:
 
@@ -122,13 +133,14 @@ Training is config-driven via TOML in `./config`.
 Typical pattern:
 
 ```bash
-uv run python run.py --config config/<experiment>.toml
+uv run --extra <cu124|cu130> python run.py --config config/<experiment>.toml
 ```
 
 Agent rules:
 
 * Do **not** hardcode experiment settings in code. Prefer adding fields to TOML and plumbing them through.
 * Preserve default behavior unless the change is explicitly intended.
+* Use the backend extra that matches the machine. If the GPU architecture is unsupported by the current PyTorch wheel, switch extras rather than overriding config defaults.
 
 ### Evaluation (FID / sampling)
 
@@ -205,7 +217,7 @@ When proposing a change, include in the description:
 
 * Summary of change
 * Files touched
-* How to run tests (`uv run pytest`)
+* How to run tests (`uv run --extra cpu pytest`)
 * Any new config keys and a short example
 * Any known limitations (e.g., “GPU-only”, “slow”, “requires external repo path”)
 
