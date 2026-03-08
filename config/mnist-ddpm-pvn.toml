@@ -107,6 +107,7 @@ batch_size = 256
 real_split = "test"
 clip_denoised = true
 use_ema = true
+use_ddim = true
 steps = 100
 
 [eval.fid]

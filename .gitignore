@@ -32,3 +32,5 @@ wandb/
 
 # Logs
 logs*/
+
+.agents/

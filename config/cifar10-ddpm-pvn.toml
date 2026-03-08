@@ -1,10 +1,10 @@
 # OpenAI DDPM-style CIFAR-10 config using PVN noise.
-# Matches:
-# python scripts/image_train.py --data_dir cifar_train --image_size 32 --num_channels 128 \
-#   --num_res_blocks 3 --learn_sigma False --dropout 0.1 --diffusion_steps 1000 \
-#   --noise_schedule linear --lr 1e-4 --batch_size 128 --log_interval 100 \
-#   --save_interval 100000 --noise_sampler pvn --pvn_alpha 1.8 --pvn_beta 0.0 \
-#   --pvn_clamp_p 10.0 --pvn_clamp_v 10.0 --pvn_clamp_eps 100.0
+# Frozen to the best recorded CIFAR-10 PVN run tracked in Notion/W&B:
+#   - `cifar10-ddpm-pvn-cb9c91` / run `6g2f0nn4`
+#   - commit `6249d6464c8495a3fed1021709ac9de610b1f265`
+#   - protocol: `test / 100 / 10000`, DDIM enabled
+#   - params: `elementwise_v`, alpha=1.8, beta=0.2, lr=1e-4
+#   - result: FID=8.1243 at step 500000 on 2026-02-16
 
 [run]
 device = "cuda"
@@ -103,9 +103,10 @@ at_end = true
 num_generated = 10000
 num_real = 10000
 batch_size = 256
-real_split = "train"
+real_split = "test"
 clip_denoised = true  # DLPM eval.dlpm.clip_denoised=false
 use_ema = true
+use_ddim = true
 steps = 100          # DLPM eval.dlpm.reverse_steps=1000 (for eval); uncomment to match
 
 [eval.fid]
