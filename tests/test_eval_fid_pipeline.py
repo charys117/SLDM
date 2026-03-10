@@ -134,12 +134,30 @@ def test_eval_fid_writes_summary_grid_coverage_and_real_stats(tmp_path):
     assert summary["sample_grid_path"] == out_eval["grid_path"]
     assert summary["coverage_path"] == out_eval["coverage_path"]
     assert summary["real_stats_path"] == out_eval["real_stats_path"]
+    assert summary["fid_path"] == out_eval["result_path"]
+
+    step = int(out_train["final_step"])
+    summary_step_path = os.path.join(out_train["run_dir"], "eval", f"summary_step_{step}.json")
+    with open(summary_step_path, "r", encoding="utf-8") as f:
+        summary_step = json.load(f)
+    assert summary_step["fid_path"].endswith(f"fid_step_{step}.json")
+    assert summary_step["sample_grid_path"].endswith(f"sample_grid_step_{step}.png")
+    assert summary_step["coverage_path"].endswith(f"coverage_step_{step}.json")
 
     with open(out_eval["coverage_path"], "r", encoding="utf-8") as f:
         coverage = json.load(f)
     assert len(coverage["class_order"]) == 10
     assert len(coverage["generated_class_counts"]) == 10
     assert sum(coverage["generated_class_counts"]) == 8
+    for ratio, generated_fraction, real_fraction in zip(
+        coverage["coverage_ratio"],
+        coverage["generated_class_fractions"],
+        coverage["real_class_fractions"],
+    ):
+        if real_fraction > 0.0:
+            assert ratio == pytest.approx(generated_fraction / real_fraction)
+        else:
+            assert ratio is None
 
 
 @pytest.mark.parametrize(

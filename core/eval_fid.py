@@ -676,27 +676,29 @@ def evaluate_fid_from_checkpoint(
         generated_class_counts = diagnostics_state["generated_class_counts"].tolist()
         real_total = max(sum(real_class_counts), 1)
         generated_total = max(sum(generated_class_counts), 1)
+        real_class_fractions = [
+            float(count) / float(real_total) for count in real_class_counts
+        ]
+        generated_class_fractions = [
+            float(count) / float(generated_total) for count in generated_class_counts
+        ]
         coverage_payload = {
             "step": step,
             "extractor": extractor_name,
             "class_order": class_order[: len(generated_class_counts)],
             "real_class_counts": real_class_counts,
             "generated_class_counts": generated_class_counts,
-            "real_class_fractions": [
-                float(count) / float(real_total) for count in real_class_counts
-            ],
-            "generated_class_fractions": [
-                float(count) / float(generated_total) for count in generated_class_counts
-            ],
+            "real_class_fractions": real_class_fractions,
+            "generated_class_fractions": generated_class_fractions,
             "coverage_ratio": [
                 (
-                    float(generated_count) / float(real_count)
-                    if int(real_count) > 0
+                    float(generated_fraction) / float(real_fraction)
+                    if float(real_fraction) > 0.0
                     else None
                 )
-                for generated_count, real_count in zip(
-                    generated_class_counts,
-                    real_class_counts,
+                for generated_fraction, real_fraction in zip(
+                    generated_class_fractions,
+                    real_class_fractions,
                 )
             ],
         }
@@ -707,7 +709,16 @@ def evaluate_fid_from_checkpoint(
         with open(coverage_latest_path, "w", encoding="utf-8") as f:
             json.dump(coverage_payload, f, indent=2, ensure_ascii=True)
 
-    summary_payload = {
+    summary_step_payload = {
+        "step": step,
+        "fid": fid,
+        "checkpoint_path": checkpoint_path,
+        "fid_path": step_path,
+        "real_stats_path": cache_path,
+        "sample_grid_path": grid_step_path,
+        "coverage_path": coverage_step_path,
+    }
+    summary_latest_payload = {
         "step": step,
         "fid": fid,
         "checkpoint_path": checkpoint_path,
@@ -719,9 +730,9 @@ def evaluate_fid_from_checkpoint(
     summary_step_path = os.path.join(eval_dir, f"summary_step_{step}.json")
     summary_latest_path = os.path.join(eval_dir, "summary_latest.json")
     with open(summary_step_path, "w", encoding="utf-8") as f:
-        json.dump(summary_payload, f, indent=2, ensure_ascii=True)
+        json.dump(summary_step_payload, f, indent=2, ensure_ascii=True)
     with open(summary_latest_path, "w", encoding="utf-8") as f:
-        json.dump(summary_payload, f, indent=2, ensure_ascii=True)
+        json.dump(summary_latest_payload, f, indent=2, ensure_ascii=True)
 
     if append_jsonl:
         metrics_path = os.path.join(run_dir, "metrics.jsonl")
