@@ -112,3 +112,21 @@ def test_cifar10_lt_smoke_config_declares_benchmark():
     assert data["eval"]["fid"]["real_stats_path"] == "data/cifar10_lt/fid_real_cifar10_lt_train_identity.pt"
     assert data["eval"]["diagnostics"]["save_grid"] is True
     assert data["eval"]["diagnostics"]["coverage"] is True
+
+
+def test_cifar10_lt_pvn_config_declares_long_train_defaults():
+    cfg_path = Path("config/cifar10-lt-pvn.toml")
+    data = load_toml(str(cfg_path))
+
+    assert data["run"]["name"] == "cifar10-lt-pvn"
+    assert data["benchmark"]["id"] == "cifar10_lt"
+    assert data["benchmark"]["manifest_path"] == "data/cifar10_lt/manifest_v1.json"
+    assert data["data"]["name"] == "cifar10_lt"
+    assert data["diffusion"]["noise_sampler"] == "pvn"
+    assert data["diffusion"]["pvn_alpha"] == 1.8
+    assert data["diffusion"]["pvn_beta"] == 0.0
+    assert data["diffusion"]["pvn_mode"] == "elementwise_v"
+    assert data["training"]["steps"] == 200000
+    assert data["eval"]["real_split"] == "train"
+    assert data["eval"]["num_generated"] == 5000
+    assert data["eval"]["fid"]["real_stats_path"] == "data/cifar10_lt/fid_real_cifar10_lt_train_5000_inception_v3.pt"

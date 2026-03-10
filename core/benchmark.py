@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from pathlib import Path
 
 from datasets.vision import DEFAULT_CIFAR10_LT_MANIFEST, load_cifar10_lt_manifest
 
@@ -11,6 +12,28 @@ def _ensure_section(cfg: dict, key: str) -> dict:
         section = {}
         cfg[key] = section
     return section
+
+
+def _sanitize_segment(value: Any) -> str:
+    text = "".join(ch if str(ch).isalnum() or ch in "._-" else "-" for ch in str(value))
+    return text or "value"
+
+
+def _default_real_stats_path(manifest: dict, eval_cfg: dict) -> str:
+    fid_cfg = _ensure_section(eval_cfg, "fid")
+    extractor_name = fid_cfg.get("feature_extractor", "inception_v3")
+    real_split = str(eval_cfg.get("real_split", "train"))
+    num_real = eval_cfg.get("num_real")
+    if num_real is None:
+        num_real = eval_cfg.get("num_generated", "auto")
+    version = manifest.get("version", "v1")
+    base_dir = Path(str(manifest["manifest_path"])).parent
+    filename = (
+        f"fid_real_cifar10_lt_{_sanitize_segment(real_split)}_"
+        f"{_sanitize_segment(num_real)}_{_sanitize_segment(extractor_name)}_"
+        f"{_sanitize_segment(version)}.pt"
+    )
+    return str(base_dir / filename)
 
 
 def get_benchmark_id(cfg: dict) -> str | None:
@@ -81,9 +104,26 @@ def prepare_benchmark_config(cfg: dict) -> dict | None:
     benchmark_cfg["real_split"] = real_split
     eval_cfg["real_split"] = real_split
 
+    fid_cfg = _ensure_section(eval_cfg, "fid")
+    if not fid_cfg.get("real_stats_path"):
+        fid_cfg["real_stats_path"] = _default_real_stats_path(manifest, eval_cfg)
+
+    grid_cfg = _ensure_section(eval_cfg, "grid")
+    if "enabled" not in grid_cfg:
+        grid_cfg["enabled"] = True
+    if "num_images" not in grid_cfg:
+        grid_cfg["num_images"] = min(int(eval_cfg.get("num_generated", 64) or 64), 64)
+    if "nrow" not in grid_cfg:
+        grid_cfg["nrow"] = min(8, max(1, int(grid_cfg["num_images"])))
+
+    diagnostics_cfg = _ensure_section(eval_cfg, "diagnostics")
+    if "enabled" not in diagnostics_cfg:
+        diagnostics_cfg["enabled"] = True
+
     return {
         "id": benchmark_id,
         "manifest_path": manifest["manifest_path"],
         "class_counts": class_counts,
         "real_split": real_split,
+        "real_stats_path": fid_cfg["real_stats_path"],
     }
