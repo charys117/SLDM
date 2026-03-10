@@ -82,4 +82,12 @@ use_ema = false
 [eval.fid]
 cache_real_stats = false
 feature_extractor = "identity"
+real_stats_path = "data/cifar10_lt/fid_real_cifar10_lt_train_identity.pt"
 weights = "DEFAULT"
+
+[eval.diagnostics]
+save_grid = true
+grid_num_images = 16
+grid_nrow = 4
+coverage = true
+coverage_real_samples = 128

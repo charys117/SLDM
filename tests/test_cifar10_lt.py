@@ -484,6 +484,7 @@ def test_cifar10_lt_smoke_config_runs_train_to_eval_if_data_present(tmp_path, ca
             "run.add_suffix=false",
             "data.download=false",
             "eval.fid.weights=None",
+            f"eval.fid.real_stats_path='{tmp_path / 'real_stats.pt'}'",
         ],
     )
 

@@ -52,6 +52,96 @@ def test_eval_fid_identity_extractor_smoke(tmp_path):
     assert "fid" in payload
 
 
+def test_eval_fid_writes_summary_grid_coverage_and_real_stats(tmp_path):
+    cfg = {
+        "run": {
+            "device": "cpu",
+            "seed": 0,
+            "output_root": str(tmp_path / "runs"),
+            "name": "fiddiag",
+            "resume": "",
+        },
+        "data": {
+            "name": "synthetic",
+            "channels": 1,
+            "image_size": 8,
+            "output_range": "-1,1",
+            "val_split": 0,
+            "root": "",
+            "num_samples": 32,
+        },
+        "loader": {
+            "batch_size": 4,
+            "num_workers": 0,
+            "pin_memory": False,
+            "persistent_workers": False,
+            "drop_last": True,
+        },
+        "diffusion": {
+            "alpha": 1.8,
+            "beta": 0.2,
+            "steps": 6,
+            "time_spacing": "linear",
+            "scale": "scale_preserving",
+            "rescale_timesteps": True,
+            "noise_mode": "pvn",
+            "lploss": 2.0,
+            "clamp_a": 5.0,
+            "clamp_v": 5.0,
+            "clamp_eps": 50.0,
+        },
+        "model": {"type": "toy"},
+        "optim": {"name": "adam", "lr": 1e-3, "weight_decay": 0.0},
+        "ema": {"enabled": False},
+        "checkpoint": {"every_steps": 0},
+        "training": {"epochs": 0, "steps": 2, "grad_clip": 1.0, "use_labels": False},
+        "logging": {"every_steps": 1, "jsonl": True, "console": False},
+        "wandb": {"enabled": False},
+        "eval": {
+            "num_generated": 8,
+            "num_real": 8,
+            "batch_size": 4,
+            "real_split": "train",
+            "clip_denoised": True,
+            "use_ema": False,
+            "fid": {
+                "feature_extractor": "identity",
+                "cache_real_stats": False,
+                "real_stats_path": str(tmp_path / "real_stats.pt"),
+                "weights": None,
+            },
+            "diagnostics": {
+                "save_grid": True,
+                "grid_num_images": 8,
+                "grid_nrow": 4,
+                "coverage": True,
+                "coverage_real_samples": 16,
+            },
+        },
+    }
+
+    out_train = train_from_config(cfg)
+    out_eval = evaluate_fid_from_checkpoint(out_train["final_checkpoint"], cfg=cfg)
+
+    assert os.path.exists(out_eval["result_path"])
+    assert os.path.exists(out_eval["summary_path"])
+    assert os.path.exists(out_eval["grid_path"])
+    assert os.path.exists(out_eval["coverage_path"])
+    assert os.path.exists(out_eval["real_stats_path"])
+
+    with open(out_eval["summary_path"], "r", encoding="utf-8") as f:
+        summary = json.load(f)
+    assert summary["sample_grid_path"] == out_eval["grid_path"]
+    assert summary["coverage_path"] == out_eval["coverage_path"]
+    assert summary["real_stats_path"] == out_eval["real_stats_path"]
+
+    with open(out_eval["coverage_path"], "r", encoding="utf-8") as f:
+        coverage = json.load(f)
+    assert len(coverage["class_order"]) == 10
+    assert len(coverage["generated_class_counts"]) == 10
+    assert sum(coverage["generated_class_counts"]) == 8
+
+
 @pytest.mark.parametrize(
     ("noise_mode", "alpha", "beta", "expected"),
     [

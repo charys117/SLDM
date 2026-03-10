@@ -109,3 +109,6 @@ def test_cifar10_lt_smoke_config_declares_benchmark():
     assert data["benchmark"]["class_counts"] == [5000, 2997, 1796, 1077, 645, 387, 232, 139, 83, 50]
     assert data["data"]["name"] == "cifar10_lt"
     assert data["model"]["type"] == "toy"
+    assert data["eval"]["fid"]["real_stats_path"] == "data/cifar10_lt/fid_real_cifar10_lt_train_identity.pt"
+    assert data["eval"]["diagnostics"]["save_grid"] is True
+    assert data["eval"]["diagnostics"]["coverage"] is True
