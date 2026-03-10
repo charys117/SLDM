@@ -3,6 +3,7 @@ import os
 import textwrap
 
 from core.config import load_config
+from core.naming import resolve_run_dirs, resolve_run_id
 from core.runner import train_from_config
 
 
@@ -185,3 +186,18 @@ def test_resume_keeps_same_run_dir_and_appends_metrics(tmp_path):
     rows2 = _read_jsonl(out2["metrics_jsonl"])
     assert len(rows2) == 4
     assert rows2[-1]["step"] == 4
+
+
+def test_benchmark_id_separates_run_dirs_and_default_names():
+    cfg = {
+        "benchmark": {"id": "cifar10_lt"},
+        "data": {"name": "cifar10_lt"},
+        "run": {"output_root": "runs", "add_suffix": False},
+    }
+
+    run_id = resolve_run_id(cfg, config_path="config/smoke.toml")
+    run_dir, ckpt_dir = resolve_run_dirs(cfg, run_id)
+
+    assert run_id == "cifar10_lt-smoke"
+    assert run_dir == os.path.join("runs", "cifar10_lt", "cifar10_lt-smoke")
+    assert ckpt_dir == os.path.join("runs", "cifar10_lt", "cifar10_lt-smoke", "checkpoints")

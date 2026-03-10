@@ -1,0 +1,93 @@
+[run]
+device = "cpu"
+seed = 0
+output_root = "runs"
+add_suffix = true
+resume = ""
+
+[benchmark]
+id = "cifar10_lt"
+manifest_path = "data/cifar10_lt/manifest_v1.json"
+class_counts = [5000, 2997, 1796, 1077, 645, 387, 232, 139, 83, 50]
+
+[data]
+name = "cifar10_lt"
+root = "data/torchvision"
+channels = 3
+image_size = 32
+download = false
+output_range = "-1,1"
+augment = false
+val_split = 0
+
+[loader]
+batch_size = 8
+num_workers = 0
+pin_memory = false
+persistent_workers = false
+drop_last = true
+
+[model]
+type = "toy"
+
+[diffusion]
+alpha = 1.8
+beta = 0.2
+steps = 8
+time_spacing = "linear"
+scale = "scale_preserving"
+rescale_timesteps = true
+noise_mode = "pvn"
+lploss = 2.0
+clamp_a = 5.0
+clamp_v = 5.0
+clamp_eps = 50.0
+
+[optim]
+name = "adam"
+lr = 1e-3
+weight_decay = 0.0
+
+[ema]
+enabled = false
+
+[checkpoint]
+every_steps = 0
+
+[training]
+epochs = 0
+steps = 2
+grad_clip = 1.0
+use_labels = false
+
+[logging]
+every_steps = 1
+jsonl = true
+console = false
+
+[wandb]
+enabled = false
+
+[eval]
+enabled = true
+every_epochs = 0
+every_steps = 0
+at_end = true
+num_generated = 16
+num_real = 16
+batch_size = 8
+clip_denoised = true
+use_ema = false
+
+[eval.fid]
+cache_real_stats = false
+feature_extractor = "identity"
+real_stats_path = "data/cifar10_lt/fid_real_cifar10_lt_train_identity.pt"
+weights = "DEFAULT"
+
+[eval.diagnostics]
+save_grid = true
+grid_num_images = 16
+grid_nrow = 4
+coverage = true
+coverage_real_samples = 128

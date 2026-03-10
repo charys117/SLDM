@@ -1,0 +1,123 @@
+# OpenAI DDPM-style CIFAR10_LT config using PVN noise.
+# Derived from `config/cifar10-ddpm-pvn.toml`, but retuned for the
+# smaller CIFAR10_LT train split and long-tail benchmark workflow.
+
+[run]
+device = "cuda"
+seed = 0
+output_root = "runs"
+name = "cifar10-lt-pvn"
+add_suffix = true
+resume = ""
+
+[benchmark]
+id = "cifar10_lt"
+manifest_path = "data/cifar10_lt/manifest_v1.json"
+class_counts = [5000, 2997, 1796, 1077, 645, 387, 232, 139, 83, 50]
+real_split = "train"
+
+[data]
+name = "cifar10_lt"
+root = "data/torchvision"
+channels = 3
+image_size = 32
+download = false
+output_range = "-1,1"
+augment = false
+val_split = 0
+
+[loader]
+batch_size = 64
+num_workers = 4
+pin_memory = true
+persistent_workers = true
+drop_last = true
+
+[model]
+type = "ddpm"
+model_channels = 128
+num_res_blocks = 3
+channel_mult = [1, 2, 2, 2]
+attention_resolutions = [16, 8]
+dropout = 0.1
+learn_sigma = false
+sigma_small = false
+num_heads = 4
+num_heads_upsample = -1
+use_checkpoint = false
+use_scale_shift_norm = true
+resamp_with_conv = true
+
+[diffusion]
+steps = 1000
+noise_schedule = "linear"
+timestep_respacing = ""
+use_kl = false
+predict_xstart = false
+rescale_timesteps = true
+rescale_learned_sigmas = true
+noise_sampler = "pvn"
+pvn_alpha = 1.8
+pvn_beta = 0.0
+pvn_mode = "elementwise_v"
+pvn_clamp_p = 10.0
+pvn_clamp_v = 10.0
+pvn_clamp_eps = 100.0
+
+[optim]
+name = "adamw"
+lr = 1e-4
+weight_decay = 0.0
+
+[ema]
+enabled = true
+rate = 0.9999
+
+[checkpoint]
+every_steps = 50000
+
+[logging]
+every_steps = 100
+jsonl = true
+console = true
+
+[training]
+epochs = 0
+steps = 200000
+use_labels = false
+schedule_sampler = "uniform"
+
+[wandb]
+enabled = true
+mode = "online"
+project = "sldm"
+entity = ""
+tags = ["cifar10_lt", "sldm", "openai", "pvn"]
+group = "cifar10_lt"
+
+[eval]
+enabled = true
+every_epochs = 0
+every_steps = 50000
+at_end = true
+num_generated = 5000
+num_real = 5000
+batch_size = 256
+real_split = "train"
+clip_denoised = true
+use_ema = true
+use_ddim = true
+steps = 100
+
+[eval.fid]
+cache_real_stats = true
+feature_extractor = "inception_v3"
+weights = "DEFAULT"
+real_stats_path = "data/cifar10_lt/fid_real_cifar10_lt_train_5000_inception_v3.pt"
+
+[eval.diagnostics]
+save_grid = true
+grid_num_images = 16
+grid_nrow = 4
+coverage = true
+coverage_real_samples = 1024

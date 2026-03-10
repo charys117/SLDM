@@ -8,6 +8,7 @@ import shutil
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
+from core.benchmark import prepare_benchmark_config
 from datasets.loaders import build_dataloaders
 from diffusion.schedule import NoiseSchedule
 from training.objectives import make_epsilon_loss_fn
@@ -122,6 +123,8 @@ def _json_default(value: Any) -> Any:
 
 
 def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    prepare_benchmark_config(cfg)
+
     run_cfg = cfg.get("run", {})
     resume_path = run_cfg.get("resume") if isinstance(run_cfg, dict) else None
     if isinstance(resume_path, str) and resume_path.strip() == "":
@@ -239,6 +242,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             pin_memory=bool(_get(cfg, "loader.pin_memory", True)),
             persistent_workers=bool(_get(cfg, "loader.persistent_workers", True)),
             drop_last=bool(_get(cfg, "loader.drop_last", True)),
+            manifest_path=_get(cfg, "data.manifest_path"),
             imbalance_factor=data_cfg.get("imbalance_factor", None),
             imbalance_type=data_cfg.get("imbalance_type", "exp"),
         )

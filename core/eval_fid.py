@@ -7,7 +7,9 @@ from typing import Any
 
 import torch
 from torch.utils.data import DataLoader, TensorDataset
+from torchvision.utils import save_image
 
+from core.benchmark import prepare_benchmark_config
 from core.config import apply_overrides
 from core.naming import infer_run_dir_from_resume
 from datasets.loaders import build_dataloaders
@@ -61,31 +63,52 @@ def _choose_loader(loaders: dict, split: str) -> DataLoader:
     return loaders[split_name]
 
 
-def _iter_images(loader: DataLoader, device: torch.device | str):
-    for batch in loader:
-        if torch.is_tensor(batch):
-            images = batch
-        elif isinstance(batch, (tuple, list)):
-            if not batch:
-                continue
-            images = batch[0]
-        elif isinstance(batch, dict):
-            if "images" in batch:
-                images = batch["images"]
-            elif "image" in batch:
-                images = batch["image"]
-            elif "x" in batch:
-                images = batch["x"]
-            elif batch:
-                images = next(iter(batch.values()))
-            else:
-                continue
-        else:
-            raise TypeError(f"Unsupported batch type: {type(batch).__name__}")
+def _extract_images_and_labels(
+    batch: Any,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    if torch.is_tensor(batch):
+        return batch, None
+    if isinstance(batch, (tuple, list)):
+        if not batch:
+            raise TypeError("Sequence batch must have at least one element.")
+        images = batch[0]
+        labels = batch[1] if len(batch) >= 2 else None
+    elif isinstance(batch, dict):
+        images = None
+        for key in ("images", "image", "x", "x0"):
+            if key in batch:
+                images = batch[key]
+                break
+        if images is None and batch:
+            images = next(iter(batch.values()))
+        labels = None
+        for key in ("labels", "label", "y"):
+            if key in batch:
+                labels = batch[key]
+                break
+    else:
+        raise TypeError(f"Unsupported batch type: {type(batch).__name__}")
 
-        if not torch.is_tensor(images):
-            raise TypeError("Batch does not contain an image tensor.")
-        yield images.to(device)
+    if not torch.is_tensor(images):
+        raise TypeError("Batch does not contain an image tensor.")
+    if labels is not None and not torch.is_tensor(labels):
+        labels = torch.as_tensor(labels)
+    return images, labels
+
+
+def _iter_images_and_labels(
+    loader: DataLoader,
+    device: torch.device | str,
+):
+    for batch in loader:
+        images, labels = _extract_images_and_labels(batch)
+        labels_on_device = labels.to(device) if labels is not None else None
+        yield images.to(device), labels_on_device
+
+
+def _iter_images(loader: DataLoader, device: torch.device | str):
+    for images, _labels in _iter_images_and_labels(loader, device):
+        yield images
 
 
 def _compute_stats_from_loader(
@@ -136,7 +159,112 @@ def _compute_stats_from_loader(
     return mu.detach().cpu().to(torch.float64), cov.detach().cpu().to(torch.float64)
 
 
+def _infer_num_classes(cfg: dict) -> int:
+    benchmark_counts = _get(cfg, "benchmark.class_counts")
+    if isinstance(benchmark_counts, list) and benchmark_counts:
+        return len(benchmark_counts)
+
+    data_num_classes = _get(cfg, "data.num_classes")
+    if data_num_classes is not None:
+        return int(data_num_classes)
+
+    model_num_classes = _get(cfg, "model.num_classes")
+    if model_num_classes is not None:
+        return int(model_num_classes)
+
+    return 10
+
+
+def _compute_class_centroids(
+    extractor,
+    loader: DataLoader,
+    device: torch.device | str,
+    *,
+    num_classes: int,
+    max_samples: int,
+) -> dict | None:
+    if max_samples <= 0:
+        return None
+
+    sums: torch.Tensor | None = None
+    counts = torch.zeros(int(num_classes), dtype=torch.long)
+    collected = 0
+
+    with torch.no_grad():
+        for images, labels in _iter_images_and_labels(loader, device):
+            if labels is None:
+                return None
+            labels = labels.view(-1).long()
+            if labels.shape[0] != images.shape[0]:
+                raise ValueError("Loader labels must align with batch size for diagnostics.")
+            if images.shape[0] == 0:
+                continue
+            if collected >= max_samples:
+                break
+            if collected + images.shape[0] > max_samples:
+                keep = max_samples - collected
+                images = images[:keep]
+                labels = labels[:keep]
+
+            feats = extractor(images).detach()
+            if sums is None:
+                sums = torch.zeros(
+                    int(num_classes),
+                    int(feats.shape[1]),
+                    device=feats.device,
+                    dtype=feats.dtype,
+                )
+
+            unique_labels = torch.unique(labels)
+            for class_idx_tensor in unique_labels:
+                class_idx = int(class_idx_tensor.item())
+                if class_idx < 0 or class_idx >= int(num_classes):
+                    continue
+                mask = labels == class_idx
+                sums[class_idx] += feats[mask].sum(dim=0)
+                counts[class_idx] += int(mask.sum().item())
+            collected += int(images.shape[0])
+
+    if sums is None:
+        return None
+
+    valid = counts > 0
+    if not torch.any(valid):
+        return None
+
+    centroids = sums[valid] / counts[valid].to(device=sums.device, dtype=sums.dtype).unsqueeze(1)
+    class_ids = torch.nonzero(valid, as_tuple=False).view(-1)
+    return {
+        "class_ids": class_ids.cpu(),
+        "centroids": centroids.detach().cpu(),
+        "counts": counts.cpu(),
+    }
+
+
+def _assign_to_class_centroids(
+    feats: torch.Tensor,
+    centroids: torch.Tensor,
+    class_ids: torch.Tensor,
+) -> torch.Tensor:
+    if centroids.numel() == 0 or class_ids.numel() == 0:
+        return torch.empty(0, dtype=torch.long, device=feats.device)
+
+    distances = torch.cdist(feats.float(), centroids.float())
+    nearest = torch.argmin(distances, dim=1)
+    return class_ids.to(device=feats.device, dtype=torch.long)[nearest]
+
+
+def _save_sample_grid(images: torch.Tensor, path: str, *, nrow: int) -> None:
+    if images.numel() == 0:
+        return
+    normalized = images.detach().cpu().add(1.0).div(2.0).clamp(0.0, 1.0)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    save_image(normalized, path, nrow=max(int(nrow), 1))
+
+
 def _build_real_loaders_from_cfg(cfg: dict) -> dict:
+    prepare_benchmark_config(cfg)
+
     data_name = str(_get(cfg, "data.name", "synthetic")).lower()
     if data_name == "synthetic":
         channels = int(_get(cfg, "data.channels", 1))
@@ -168,6 +296,7 @@ def _build_real_loaders_from_cfg(cfg: dict) -> dict:
         pin_memory=bool(_get(cfg, "loader.pin_memory", True)),
         persistent_workers=bool(_get(cfg, "loader.persistent_workers", True)),
         drop_last=False,
+        manifest_path=_get(cfg, "data.manifest_path"),
     )
     return loaders
 
@@ -227,6 +356,8 @@ def evaluate_fid_from_checkpoint(
     if overrides:
         apply_overrides(cfg_data, overrides)
 
+    prepare_benchmark_config(cfg_data)
+
     device = torch.device(_get(cfg_data, "run.device", "cpu"))
     if show_progress is None:
         show_progress = bool(_get(cfg_data, "eval.progress", False))
@@ -247,7 +378,7 @@ def evaluate_fid_from_checkpoint(
         ema = EMA(model, decay=float(_get(cfg_data, "ema.rate", 0.99)))
         ema.load_state_dict(checkpoint["ema"])
         ema.copy_to(model)
-    else:
+    elif use_ema:
         print("EMA enabled but no EMA found in checkpoint.")
 
     model.eval()
@@ -324,31 +455,57 @@ def evaluate_fid_from_checkpoint(
     requested_split = str(_get(cfg_data, "eval.real_split", "test"))
     dataset_name = _sanitize_name(str(_get(cfg_data, "data.name", "data")))
     extractor_tag = _sanitize_name(extractor_name)
+    diagnostics_cfg = _get(cfg_data, "eval.diagnostics", {})
+    if not isinstance(diagnostics_cfg, dict):
+        diagnostics_cfg = {}
+    save_grid_enabled = bool(diagnostics_cfg.get("save_grid", False))
+    grid_num_images = int(diagnostics_cfg.get("grid_num_images", min(num_generated, 16)))
+    grid_nrow = int(diagnostics_cfg.get("grid_nrow", 4))
+    coverage_enabled = bool(diagnostics_cfg.get("coverage", False))
+    coverage_real_samples = int(
+        diagnostics_cfg.get(
+            "coverage_real_samples",
+            max(num_real, _infer_num_classes(cfg_data) * 8),
+        )
+    )
+    class_order = _get(cfg_data, "benchmark.class_order")
+    if isinstance(class_order, list) and class_order:
+        class_order = [str(name) for name in class_order]
+    else:
+        class_order = [str(idx) for idx in range(_infer_num_classes(cfg_data))]
 
     cache_real = bool(_get(cfg_data, "eval.fid.cache_real_stats", True))
-    cache_path = os.path.join(
-        eval_dir,
-        f"fid_real_{dataset_name}_{requested_split}_{num_real}_{extractor_tag}.pt",
+    configured_real_stats_path = _get(cfg_data, "eval.fid.real_stats_path")
+    cache_path = (
+        str(configured_real_stats_path)
+        if configured_real_stats_path
+        else os.path.join(
+            eval_dir,
+            f"fid_real_{dataset_name}_{requested_split}_{num_real}_{extractor_tag}.pt",
+        )
     )
 
-    if cache_real and os.path.isfile(cache_path):
+    split_used = requested_split
+    loaders: dict | None = None
+    real_loader: DataLoader | None = None
+    if os.path.isfile(cache_path):
         cached = torch.load(cache_path, map_location="cpu")
         real_mu = cached["mu"]
         real_cov = cached["cov"]
-        split_used = requested_split
     else:
         loaders = _build_real_loaders_from_cfg(cfg_data)
         split_used = _resolve_split(loaders, requested_split)
-        cache_path = os.path.join(
-            eval_dir,
-            f"fid_real_{dataset_name}_{split_used}_{num_real}_{extractor_tag}.pt",
-        )
-        if cache_real and os.path.isfile(cache_path):
+        real_loader = _choose_loader(loaders, requested_split)
+        if not configured_real_stats_path:
+            cache_path = os.path.join(
+                eval_dir,
+                f"fid_real_{dataset_name}_{split_used}_{num_real}_{extractor_tag}.pt",
+            )
+        if os.path.isfile(cache_path):
             cached = torch.load(cache_path, map_location="cpu")
             real_mu = cached["mu"]
             real_cov = cached["cov"]
         else:
-            real_loader = _choose_loader(loaders, requested_split)
             real_mu, real_cov = _compute_stats_from_loader(
                 extractor,
                 real_loader,
@@ -356,8 +513,32 @@ def evaluate_fid_from_checkpoint(
                 device,
                 show_progress=bool(show_progress),
             )
-            if cache_real:
+            if cache_real or configured_real_stats_path:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
                 torch.save({"mu": real_mu, "cov": real_cov}, cache_path)
+
+    diagnostics_state: dict[str, Any] | None = None
+    if coverage_enabled:
+        if loaders is None:
+            loaders = _build_real_loaders_from_cfg(cfg_data)
+            split_used = _resolve_split(loaders, requested_split)
+        if real_loader is None:
+            real_loader = _choose_loader(loaders, requested_split)
+        num_classes_for_diag = max(_infer_num_classes(cfg_data), len(class_order))
+        centroid_state = _compute_class_centroids(
+            extractor,
+            real_loader,
+            device,
+            num_classes=num_classes_for_diag,
+            max_samples=coverage_real_samples,
+        )
+        if centroid_state is not None:
+            diagnostics_state = {
+                "class_ids": centroid_state["class_ids"].to(device=device, dtype=torch.long),
+                "centroids": centroid_state["centroids"].to(device=device, dtype=torch.float32),
+                "real_class_counts": centroid_state["counts"].clone(),
+                "generated_class_counts": torch.zeros(num_classes_for_diag, dtype=torch.long),
+            }
 
     batch_size = int(_get(cfg_data, "eval.batch_size", 256))
     channels = int(_get(cfg_data, "data.channels", 1))
@@ -377,6 +558,7 @@ def evaluate_fid_from_checkpoint(
 
     gen_stats: RunningFeatureStats | None = None
     generated = 0
+    grid_batches: list[torch.Tensor] = []
     progress = None
     if show_progress:
         from tqdm import tqdm
@@ -423,6 +605,17 @@ def evaluate_fid_from_checkpoint(
                 if gen_stats is None:
                     gen_stats = RunningFeatureStats(dim=int(feats.shape[1]))
                 gen_stats.update(feats)
+                if save_grid_enabled and sum(batch.shape[0] for batch in grid_batches) < grid_num_images:
+                    remaining = grid_num_images - sum(batch.shape[0] for batch in grid_batches)
+                    grid_batches.append(images[:remaining].detach().cpu())
+                if diagnostics_state is not None:
+                    assigned = _assign_to_class_centroids(
+                        feats.detach(),
+                        diagnostics_state["centroids"],
+                        diagnostics_state["class_ids"],
+                    )
+                    for class_idx in assigned.detach().cpu().tolist():
+                        diagnostics_state["generated_class_counts"][int(class_idx)] += 1
                 generated = gen_stats.n
                 if progress is not None:
                     progress.update(int(b))
@@ -459,6 +652,88 @@ def evaluate_fid_from_checkpoint(
     with open(latest_path, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=True)
 
+    grid_step_path = None
+    grid_latest_path = None
+    if grid_batches:
+        grid_images = torch.cat(grid_batches, dim=0)
+        grid_step_path = os.path.join(eval_dir, f"sample_grid_step_{step}.png")
+        grid_latest_path = os.path.join(eval_dir, "sample_grid_latest.png")
+        _save_sample_grid(grid_images, grid_step_path, nrow=grid_nrow)
+        _save_sample_grid(grid_images, grid_latest_path, nrow=grid_nrow)
+
+    coverage_step_path = None
+    coverage_latest_path = None
+    coverage_payload = None
+    if diagnostics_state is not None:
+        benchmark_counts = _get(cfg_data, "benchmark.class_counts")
+        if isinstance(benchmark_counts, list) and len(benchmark_counts) == int(
+            diagnostics_state["generated_class_counts"].shape[0]
+        ):
+            real_class_counts = [int(count) for count in benchmark_counts]
+        else:
+            real_class_counts = diagnostics_state["real_class_counts"].tolist()
+
+        generated_class_counts = diagnostics_state["generated_class_counts"].tolist()
+        real_total = max(sum(real_class_counts), 1)
+        generated_total = max(sum(generated_class_counts), 1)
+        real_class_fractions = [
+            float(count) / float(real_total) for count in real_class_counts
+        ]
+        generated_class_fractions = [
+            float(count) / float(generated_total) for count in generated_class_counts
+        ]
+        coverage_payload = {
+            "step": step,
+            "extractor": extractor_name,
+            "class_order": class_order[: len(generated_class_counts)],
+            "real_class_counts": real_class_counts,
+            "generated_class_counts": generated_class_counts,
+            "real_class_fractions": real_class_fractions,
+            "generated_class_fractions": generated_class_fractions,
+            "coverage_ratio": [
+                (
+                    float(generated_fraction) / float(real_fraction)
+                    if float(real_fraction) > 0.0
+                    else None
+                )
+                for generated_fraction, real_fraction in zip(
+                    generated_class_fractions,
+                    real_class_fractions,
+                )
+            ],
+        }
+        coverage_step_path = os.path.join(eval_dir, f"coverage_step_{step}.json")
+        coverage_latest_path = os.path.join(eval_dir, "coverage_latest.json")
+        with open(coverage_step_path, "w", encoding="utf-8") as f:
+            json.dump(coverage_payload, f, indent=2, ensure_ascii=True)
+        with open(coverage_latest_path, "w", encoding="utf-8") as f:
+            json.dump(coverage_payload, f, indent=2, ensure_ascii=True)
+
+    summary_step_payload = {
+        "step": step,
+        "fid": fid,
+        "checkpoint_path": checkpoint_path,
+        "fid_path": step_path,
+        "real_stats_path": cache_path,
+        "sample_grid_path": grid_step_path,
+        "coverage_path": coverage_step_path,
+    }
+    summary_latest_payload = {
+        "step": step,
+        "fid": fid,
+        "checkpoint_path": checkpoint_path,
+        "fid_path": latest_path,
+        "real_stats_path": cache_path,
+        "sample_grid_path": grid_latest_path,
+        "coverage_path": coverage_latest_path,
+    }
+    summary_step_path = os.path.join(eval_dir, f"summary_step_{step}.json")
+    summary_latest_path = os.path.join(eval_dir, "summary_latest.json")
+    with open(summary_step_path, "w", encoding="utf-8") as f:
+        json.dump(summary_step_payload, f, indent=2, ensure_ascii=True)
+    with open(summary_latest_path, "w", encoding="utf-8") as f:
+        json.dump(summary_latest_payload, f, indent=2, ensure_ascii=True)
+
     if append_jsonl:
         metrics_path = os.path.join(run_dir, "metrics.jsonl")
         if os.path.isfile(metrics_path):
@@ -466,4 +741,12 @@ def evaluate_fid_from_checkpoint(
                 record = {"step": step, "event": "eval/fid", "fid": fid}
                 f.write(json.dumps(record, ensure_ascii=True) + "\n")
 
-    return {"fid": fid, "run_dir": run_dir, "result_path": latest_path}
+    return {
+        "fid": fid,
+        "run_dir": run_dir,
+        "result_path": latest_path,
+        "summary_path": summary_latest_path,
+        "grid_path": grid_latest_path,
+        "coverage_path": coverage_latest_path,
+        "real_stats_path": cache_path,
+    }

@@ -1,6 +1,12 @@
+import json
+from pathlib import Path
+
 import torch
 import torchvision.transforms as T
 from torchvision import datasets as tv_datasets
+
+
+DEFAULT_CIFAR10_LT_MANIFEST = "data/cifar10_lt/manifest_v1.json"
 
 
 def _canonical_name(name: str) -> str:
@@ -106,6 +112,62 @@ class SubsetWithTargets(torch.utils.data.Dataset):
         return self.dataset[self.indices[idx]]
 
 
+def load_cifar10_lt_manifest(path: str | Path) -> dict:
+    manifest_path = Path(path)
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"CIFAR10_LT manifest not found: {manifest_path}")
+
+    with manifest_path.open("r", encoding="utf-8") as f:
+        manifest = json.load(f)
+
+    required_keys = {
+        "version",
+        "seed",
+        "source_dataset",
+        "class_order",
+        "class_counts",
+        "selected_indices",
+    }
+    missing = sorted(required_keys.difference(manifest))
+    if missing:
+        raise ValueError(f"CIFAR10_LT manifest missing required keys: {missing}")
+
+    class_counts = [int(count) for count in manifest["class_counts"]]
+    selected_indices = [int(index) for index in manifest["selected_indices"]]
+    if len(set(selected_indices)) != len(selected_indices):
+        raise ValueError("CIFAR10_LT manifest selected_indices must be unique.")
+    selected_labels = manifest.get("selected_labels")
+    if selected_labels is not None:
+        selected_labels = [int(label) for label in selected_labels]
+        if len(selected_labels) != len(selected_indices):
+            raise ValueError("CIFAR10_LT manifest selected_labels length mismatch.")
+
+    class_order = list(manifest["class_order"])
+    if len(class_order) != len(class_counts):
+        raise ValueError("CIFAR10_LT manifest class_order length mismatch.")
+    if sum(class_counts) != len(selected_indices):
+        raise ValueError("CIFAR10_LT manifest class_counts do not match selected_indices.")
+
+    source_dataset = manifest.get("source_dataset", {})
+    if not isinstance(source_dataset, dict):
+        raise ValueError("CIFAR10_LT manifest source_dataset must be an object.")
+    if source_dataset.get("name") != "cifar10":
+        raise ValueError("CIFAR10_LT manifest source_dataset.name must be 'cifar10'.")
+    if source_dataset.get("split") != "train":
+        raise ValueError("CIFAR10_LT manifest source_dataset.split must be 'train'.")
+
+    return {
+        **manifest,
+        "class_counts": class_counts,
+        "class_order": class_order,
+        "selected_indices": selected_indices,
+        "selected_labels": selected_labels,
+        "seed": int(manifest["seed"]),
+        "source_dataset": source_dataset,
+        "manifest_path": str(manifest_path),
+    }
+
+
 def dataset_meta(name: str) -> dict:
     """Return dataset metadata for supported vision datasets."""
     canonical = _canonical_name(name)
@@ -162,6 +224,7 @@ def build_dataset(
     transform=None,
     download: bool = True,
     *,
+    manifest_path: str | None = None,
     imbalance_factor: float | None = None,
     imbalance_type: str = "exp",
     seed: int = 0,
@@ -180,23 +243,47 @@ def build_dataset(
         )
 
         if name == "cifar10_lt" and train:
-            factor = 0.01 if imbalance_factor is None else float(imbalance_factor)
-            if not (0.0 < factor <= 1.0):
-                raise ValueError("imbalance_factor must satisfy 0 < imbalance_factor <= 1.")
+            use_manifest = manifest_path is not None or imbalance_factor is None
+            if use_manifest:
+                resolved_manifest_path = (
+                    manifest_path if manifest_path is not None else DEFAULT_CIFAR10_LT_MANIFEST
+                )
+                manifest = load_cifar10_lt_manifest(resolved_manifest_path)
+                indices = manifest["selected_indices"]
+                if any(index < 0 or index >= len(dataset) for index in indices):
+                    raise ValueError("CIFAR10_LT manifest contains out-of-range indices.")
 
-            img_num_per_cls = _make_img_num_per_cls_cifar10(
-                num_classes=10,
-                img_max=5000,
-                imbalance_factor=factor,
-                imbalance_type=imbalance_type,
-            )
-            indices = _make_long_tailed_indices(
-                dataset.targets,
-                num_classes=10,
-                img_num_per_cls=img_num_per_cls,
-                seed=int(seed),
-            )
-            dataset = SubsetWithTargets(dataset, indices)
+                selected_labels = manifest.get("selected_labels")
+                if selected_labels is not None:
+                    source_targets = list(dataset.targets)
+                    actual_labels = [int(source_targets[index]) for index in indices]
+                    if actual_labels != selected_labels:
+                        raise ValueError(
+                            "CIFAR10_LT manifest selected_labels do not match CIFAR-10 targets."
+                        )
+
+                dataset = SubsetWithTargets(dataset, indices)
+                dataset.manifest = manifest
+                dataset.manifest_path = manifest["manifest_path"]
+                dataset.class_counts = list(manifest["class_counts"])
+            else:
+                factor = float(imbalance_factor)
+                if not (0.0 < factor <= 1.0):
+                    raise ValueError("imbalance_factor must satisfy 0 < imbalance_factor <= 1.")
+
+                img_num_per_cls = _make_img_num_per_cls_cifar10(
+                    num_classes=10,
+                    img_max=5000,
+                    imbalance_factor=factor,
+                    imbalance_type=imbalance_type,
+                )
+                indices = _make_long_tailed_indices(
+                    dataset.targets,
+                    num_classes=10,
+                    img_num_per_cls=img_num_per_cls,
+                    seed=int(seed),
+                )
+                dataset = SubsetWithTargets(dataset, indices)
 
         return dataset
 

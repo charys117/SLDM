@@ -20,7 +20,12 @@ class GaussianNoiseSampler(NoiseSampler):
         return torch.randn(shape, device=device, dtype=dtype, generator=generator)
 
     def sample_like(self, x: torch.Tensor, *, generator=None) -> torch.Tensor:
-        return torch.randn_like(x, generator=generator)
+        return torch.randn(
+            x.shape,
+            device=x.device,
+            dtype=x.dtype,
+            generator=generator,
+        )
 
 
 class PVNNoiseSampler(NoiseSampler):
