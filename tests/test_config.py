@@ -1,5 +1,6 @@
 import textwrap
 import math
+from pathlib import Path
 
 from core.config import deep_update, load_config, load_toml
 
@@ -97,3 +98,14 @@ def test_load_config_and_apply_overrides(tmp_path):
     assert cfg["data"]["name"] == "cifar10"
     assert cfg["optim"]["betas"] == [0.5, 0.6]
     assert cfg["ema"]["enabled"] is True
+
+
+def test_cifar10_lt_smoke_config_declares_benchmark():
+    cfg_path = Path("config/cifar10_lt-smoke.toml")
+    data = load_toml(str(cfg_path))
+
+    assert data["benchmark"]["id"] == "cifar10_lt"
+    assert data["benchmark"]["manifest_path"] == "data/cifar10_lt/manifest_v1.json"
+    assert data["benchmark"]["class_counts"] == [5000, 2997, 1796, 1077, 645, 387, 232, 139, 83, 50]
+    assert data["data"]["name"] == "cifar10_lt"
+    assert data["model"]["type"] == "toy"

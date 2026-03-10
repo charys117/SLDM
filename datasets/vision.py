@@ -112,7 +112,7 @@ class SubsetWithTargets(torch.utils.data.Dataset):
         return self.dataset[self.indices[idx]]
 
 
-def _load_cifar10_lt_manifest(path: str | Path) -> dict:
+def load_cifar10_lt_manifest(path: str | Path) -> dict:
     manifest_path = Path(path)
     if not manifest_path.is_file():
         raise FileNotFoundError(f"CIFAR10_LT manifest not found: {manifest_path}")
@@ -248,7 +248,7 @@ def build_dataset(
                 resolved_manifest_path = (
                     manifest_path if manifest_path is not None else DEFAULT_CIFAR10_LT_MANIFEST
                 )
-                manifest = _load_cifar10_lt_manifest(resolved_manifest_path)
+                manifest = load_cifar10_lt_manifest(resolved_manifest_path)
                 indices = manifest["selected_indices"]
                 if any(index < 0 or index >= len(dataset) for index in indices):
                     raise ValueError("CIFAR10_LT manifest contains out-of-range indices.")

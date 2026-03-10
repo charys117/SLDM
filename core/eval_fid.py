@@ -8,6 +8,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
+from core.benchmark import prepare_benchmark_config
 from core.config import apply_overrides
 from core.naming import infer_run_dir_from_resume
 from datasets.loaders import build_dataloaders
@@ -137,6 +138,8 @@ def _compute_stats_from_loader(
 
 
 def _build_real_loaders_from_cfg(cfg: dict) -> dict:
+    prepare_benchmark_config(cfg)
+
     data_name = str(_get(cfg, "data.name", "synthetic")).lower()
     if data_name == "synthetic":
         channels = int(_get(cfg, "data.channels", 1))
@@ -227,6 +230,8 @@ def evaluate_fid_from_checkpoint(
 
     if overrides:
         apply_overrides(cfg_data, overrides)
+
+    prepare_benchmark_config(cfg_data)
 
     device = torch.device(_get(cfg_data, "run.device", "cpu"))
     if show_progress is None:

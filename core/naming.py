@@ -5,6 +5,8 @@ import re
 import secrets
 from pathlib import Path
 
+from core.benchmark import get_benchmark_id
+
 
 def sanitize_segment(name: str) -> str:
     cleaned = name.strip()
@@ -34,10 +36,17 @@ def resolve_run_id(cfg: dict, *, config_path: str | None) -> str:
         run_name = None
         add_suffix = True
 
+    benchmark_id = get_benchmark_id(cfg)
+    benchmark_segment = sanitize_segment(benchmark_id) if benchmark_id else None
+
     if isinstance(run_name, str) and run_name.strip():
         base_name = run_name
     elif config_path:
         base_name = Path(config_path).stem
+        if benchmark_segment and not base_name.startswith(benchmark_segment):
+            base_name = f"{benchmark_segment}-{base_name}"
+    elif benchmark_segment:
+        base_name = benchmark_segment
     else:
         base_name = "run"
 
@@ -73,6 +82,13 @@ def resolve_run_dirs(cfg: dict, run_id: str) -> tuple[str, str]:
     if not output_root:
         output_root = "runs"
 
-    run_dir = os.path.join(str(output_root), run_id)
+    benchmark_id = get_benchmark_id(cfg)
+    output_root_path = Path(str(output_root))
+    if benchmark_id:
+        benchmark_segment = sanitize_segment(benchmark_id)
+        if output_root_path.name != benchmark_segment:
+            output_root_path = output_root_path / benchmark_segment
+
+    run_dir = os.path.join(str(output_root_path), run_id)
     ckpt_dir = os.path.join(run_dir, "checkpoints")
     return run_dir, ckpt_dir

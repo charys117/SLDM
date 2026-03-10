@@ -7,6 +7,7 @@ import torch
 from PIL import Image
 
 import core.eval_fid as eval_fid_module
+from core.benchmark import prepare_benchmark_config
 from core.runner import train_from_config
 from datasets.loaders import build_dataloaders
 from datasets.vision import (
@@ -308,6 +309,12 @@ def test_build_dataloaders_cifar10_lt_manifest_path_builds_train_and_test(monkey
 
 def test_runner_and_eval_forward_manifest_path(monkeypatch, tmp_path):
     captured = {"runner": None, "eval": None}
+    manifest_path = _write_manifest(
+        tmp_path / "manifest.json",
+        indices=[0, 3, 6, 9, 12, 15, 18, 21, 24, 27],
+        labels=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        class_counts=[1] * 10,
+    )
 
     def _fake_build_dataloaders(*_args, **kwargs):
         loader = torch.utils.data.DataLoader(
@@ -334,6 +341,10 @@ def test_runner_and_eval_forward_manifest_path(monkeypatch, tmp_path):
             "name": "cifar10_lt_manifest",
             "resume": "",
         },
+        "benchmark": {
+            "id": "cifar10_lt",
+            "manifest_path": str(manifest_path),
+        },
         "data": {
             "name": "cifar10_lt",
             "root": "unused",
@@ -342,7 +353,7 @@ def test_runner_and_eval_forward_manifest_path(monkeypatch, tmp_path):
             "output_range": "-1,1",
             "val_split": 0,
             "download": False,
-            "manifest_path": str(tmp_path / "manifest.json"),
+            "manifest_path": str(manifest_path),
         },
         "loader": {
             "batch_size": 2,
@@ -390,6 +401,70 @@ def test_runner_and_eval_forward_manifest_path(monkeypatch, tmp_path):
     real_loaders = eval_fid_module._build_real_loaders_from_cfg(cfg)
 
     assert out["final_step"] == 1
-    assert captured["runner"] == str(tmp_path / "manifest.json")
-    assert captured["eval"] == str(tmp_path / "manifest.json")
+    assert captured["runner"] == str(manifest_path)
+    assert captured["eval"] == str(manifest_path)
     assert "train" in real_loaders
+
+
+def test_prepare_benchmark_config_populates_cifar10_lt_defaults(tmp_path):
+    manifest_path = _write_manifest(
+        tmp_path / "manifest.json",
+        indices=[0, 3, 6, 9, 12, 15, 18, 21, 24, 27],
+        labels=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        class_counts=[1] * 10,
+    )
+    cfg = {
+        "benchmark": {
+            "id": "cifar10_lt",
+            "manifest_path": str(manifest_path),
+        },
+        "data": {"root": "unused"},
+        "eval": {},
+    }
+
+    out = prepare_benchmark_config(cfg)
+
+    assert out is not None
+    assert out["id"] == "cifar10_lt"
+    assert out["manifest_path"] == str(manifest_path)
+    assert out["class_counts"] == [1] * 10
+    assert out["real_split"] == "train"
+    assert cfg["data"]["name"] == "cifar10_lt"
+    assert cfg["data"]["manifest_path"] == str(manifest_path)
+    assert cfg["benchmark"]["class_order"] == [f"class_{idx}" for idx in range(10)]
+    assert cfg["eval"]["real_split"] == "train"
+
+
+def test_prepare_benchmark_config_rejects_class_count_mismatch(tmp_path):
+    manifest_path = _write_manifest(
+        tmp_path / "manifest.json",
+        indices=[0, 3, 6, 9, 12, 15, 18, 21, 24, 27],
+        labels=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        class_counts=[1] * 10,
+    )
+    cfg = {
+        "benchmark": {
+            "id": "cifar10_lt",
+            "manifest_path": str(manifest_path),
+            "class_counts": [2] + [1] * 9,
+        }
+    }
+
+    with pytest.raises(ValueError, match="benchmark.class_counts must match"):
+        prepare_benchmark_config(cfg)
+
+
+def test_prepare_benchmark_config_rejects_wrong_dataset_name(tmp_path):
+    manifest_path = _write_manifest(
+        tmp_path / "manifest.json",
+        indices=[0, 3, 6, 9, 12, 15, 18, 21, 24, 27],
+        labels=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        class_counts=[1] * 10,
+    )
+    cfg = {
+        "benchmark": {"id": "cifar10_lt", "manifest_path": str(manifest_path)},
+        "data": {"name": "cifar10"},
+    }
+
+    with pytest.raises(ValueError, match="requires data.name='cifar10_lt'"):
+        prepare_benchmark_config(cfg)
