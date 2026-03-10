@@ -106,6 +106,7 @@ def build_dataloaders(
     pin_memory: bool = True,
     persistent_workers: bool = True,
     drop_last: bool = True,
+    manifest_path: str | None = None,
     imbalance_factor: float | None = None,
     imbalance_type: str = "exp",
 ):
@@ -131,6 +132,7 @@ def build_dataloaders(
         train=True,
         transform=train_transform,
         download=download,
+        manifest_path=manifest_path,
         imbalance_factor=imbalance_factor,
         imbalance_type=imbalance_type,
         seed=seed,
@@ -141,6 +143,7 @@ def build_dataloaders(
         train=False,
         transform=test_transform,
         download=download,
+        manifest_path=manifest_path,
         imbalance_factor=None,
         seed=seed,
     )

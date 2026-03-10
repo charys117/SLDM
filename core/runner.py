@@ -239,6 +239,7 @@ def train_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             pin_memory=bool(_get(cfg, "loader.pin_memory", True)),
             persistent_workers=bool(_get(cfg, "loader.persistent_workers", True)),
             drop_last=bool(_get(cfg, "loader.drop_last", True)),
+            manifest_path=_get(cfg, "data.manifest_path"),
             imbalance_factor=data_cfg.get("imbalance_factor", None),
             imbalance_type=data_cfg.get("imbalance_type", "exp"),
         )

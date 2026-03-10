@@ -168,6 +168,7 @@ def _build_real_loaders_from_cfg(cfg: dict) -> dict:
         pin_memory=bool(_get(cfg, "loader.pin_memory", True)),
         persistent_workers=bool(_get(cfg, "loader.persistent_workers", True)),
         drop_last=False,
+        manifest_path=_get(cfg, "data.manifest_path"),
     )
     return loaders
 
