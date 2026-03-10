@@ -8,6 +8,7 @@ from PIL import Image
 
 import core.eval_fid as eval_fid_module
 from core.benchmark import prepare_benchmark_config
+from core.config import load_config
 from core.runner import train_from_config
 from datasets.loaders import build_dataloaders
 from datasets.vision import (
@@ -468,3 +469,31 @@ def test_prepare_benchmark_config_rejects_wrong_dataset_name(tmp_path):
 
     with pytest.raises(ValueError, match="requires data.name='cifar10_lt'"):
         prepare_benchmark_config(cfg)
+
+
+def test_cifar10_lt_smoke_config_runs_train_to_eval_if_data_present(tmp_path, capsys):
+    root = "data/torchvision"
+    cifar_dir = os.path.join(root, "cifar-10-batches-py")
+    if not os.path.exists(cifar_dir):
+        pytest.skip("CIFAR-10 data not found locally; skipping smoke config integration test.")
+
+    cfg = load_config(
+        "config/cifar10_lt-smoke.toml",
+        overrides=[
+            f"run.output_root='{tmp_path / 'runs'}'",
+            "run.add_suffix=false",
+            "data.download=false",
+            "eval.fid.weights=None",
+        ],
+    )
+
+    out = train_from_config(cfg)
+    captured = capsys.readouterr()
+
+    run_dir = os.path.join(str(tmp_path / "runs"), "cifar10_lt", "cifar10_lt-smoke")
+    assert out["run_dir"] == run_dir
+    assert out["checkpoint_dir"] == os.path.join(run_dir, "checkpoints")
+    assert os.path.exists(out["final_checkpoint"])
+    assert os.path.isdir(os.path.join(run_dir, "samples"))
+    assert os.path.exists(os.path.join(run_dir, "eval", "fid_latest.json"))
+    assert "EMA enabled but no EMA found in checkpoint." not in captured.out

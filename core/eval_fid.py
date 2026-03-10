@@ -253,7 +253,7 @@ def evaluate_fid_from_checkpoint(
         ema = EMA(model, decay=float(_get(cfg_data, "ema.rate", 0.99)))
         ema.load_state_dict(checkpoint["ema"])
         ema.copy_to(model)
-    else:
+    elif use_ema:
         print("EMA enabled but no EMA found in checkpoint.")
 
     model.eval()
