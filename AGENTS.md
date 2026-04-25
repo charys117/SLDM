@@ -41,6 +41,13 @@ If you are changing training/sampling behavior, start by reading these files:
 - `config/`  
   TOML experiment configs (these are the source of truth for runs).
 
+- `agent-docs/`
+  Persistent agent-authored notes for future agents to read. Use this for
+  handoffs, repo-state notes, investigation summaries, and maintenance records
+  that should be committed. Do not put raw logs, checkpoints, secrets, or final
+  experiment reports here. Formal experiment reports belong under `reports/`.
+  The ignored `.agents/` directory is only for local scratch/context files.
+
 Optional parity/debug scripts (not required for every change):
 - `scripts/check_architecture.py`
 - `scripts/check_diffustion.py`
@@ -125,6 +132,24 @@ Guidelines for tests:
   * sanity-checks numerical ranges (e.g., no NaNs / infs).
 
 ## Common workflows (for agents)
+
+### Persistent agent notes
+
+When a task leaves useful context for future agents, write a concise Markdown
+note under `agent-docs/`.
+
+Agent note rules:
+
+* Read `AGENTS.md` first, then check `agent-docs/README.md` and any relevant
+  notes before making assumptions about repo state.
+* Keep notes factual and dated. Include branch names, commit SHAs, commands
+  run, and unresolved follow-ups when relevant.
+* Keep thesis-only or exploratory notes separate from main paper/project
+  reports. Use branch-specific notes when helpful.
+* Do not store secrets, credentials, raw logs, checkpoints, datasets, or large
+  generated artifacts in `agent-docs/`.
+* Use `.agents/` only for ignored local scratch/context; do not rely on it for
+  durable repo documentation.
 
 ### Training (config-driven)
 
